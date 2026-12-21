@@ -299,6 +299,7 @@ private fun SpatialStudioFullScreen(
                 onBandChange = { idx, db -> viewModel.spatialAudioEngine.updateBand(idx, db) },
                 onEqEnabledChange = { viewModel.spatialAudioEngine.setEqEnabled(it) },
                 onDolbyAtmosToggle = { viewModel.spatialAudioEngine.setDolbyAtmosEnabled(it) },
+                onVoiceClarityToggle = { viewModel.spatialAudioEngine.setVoiceClarityEnabled(it) },
                 onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
                 onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
                 onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },

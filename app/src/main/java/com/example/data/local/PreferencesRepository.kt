@@ -38,6 +38,7 @@ class PreferencesRepository(private val context: Context) {
         val DOLBY_ATMOS_ENABLED = booleanPreferencesKey("dolby_atmos_enabled")
         val DECODER_MODE = stringPreferencesKey("decoder_mode")
         val SHOW_SCREENSHOT_BTN = booleanPreferencesKey("show_screenshot_btn")
+        val AUTO_ROTATE_ENABLED = booleanPreferencesKey("auto_rotate_enabled")
         val STORAGE_TREE_URIS = stringSetPreferencesKey("storage_tree_uris")
     }
 
@@ -84,7 +85,8 @@ class PreferencesRepository(private val context: Context) {
             decoderMode = prefs[Keys.DECODER_MODE]?.let {
                 runCatching { DecoderMode.valueOf(it) }.getOrNull()
             } ?: DecoderMode.HARDWARE,
-            showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true
+            showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
+            autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true
         )
     }
 
@@ -114,7 +116,8 @@ class PreferencesRepository(private val context: Context) {
                 decoderMode = prefs[Keys.DECODER_MODE]?.let {
                     runCatching { DecoderMode.valueOf(it) }.getOrNull()
                 } ?: DecoderMode.HARDWARE,
-                showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true
+                showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
+                autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true
             )
             val next = transform(current)
             prefs[Keys.REMEMBER_SPEED] = next.rememberSpeed
@@ -133,6 +136,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.DOLBY_ATMOS_ENABLED] = next.dolbyAtmosEnabled
             prefs[Keys.DECODER_MODE] = next.decoderMode.name
             prefs[Keys.SHOW_SCREENSHOT_BTN] = next.showScreenshotButton
+            prefs[Keys.AUTO_ROTATE_ENABLED] = next.autoRotateEnabled
         }
     }
 }

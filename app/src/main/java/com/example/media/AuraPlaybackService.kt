@@ -64,7 +64,7 @@ class AuraPlaybackService : MediaSessionService() {
                 .setMaxVideoSize(3840, 2160) // Support full 4K UHD playback
                 .setPreferredAudioLanguage("en")
                 .setAllowMultipleAdaptiveSelections(true)
-                .setConstrainAudioChannelCountToDeviceCapabilities(false) // Allow Atmos/5.1/7.1 multichannel tracks
+                .setConstrainAudioChannelCountToDeviceCapabilities(true)
                 .build()
         }
 

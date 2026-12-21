@@ -1,6 +1,10 @@
 package com.example
 
+import android.app.Application
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -8,9 +12,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSessionService
 import androidx.test.core.app.ApplicationProvider
+import com.example.audio.SpatialAudioEngine
+import com.example.data.model.PlayerPreferences
+import com.example.data.model.ReverbRoomMode
 import com.example.media.AuraDownloadUtil
 import com.example.media.AuraPlaybackService
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -18,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @UnstableApi
@@ -39,6 +49,11 @@ class ExampleRobolectricTest {
         assertTrue("Emblem drawable must be non-empty", bytes.isNotEmpty())
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         assertNotNull("Emblem drawable must decode cleanly", decoded)
+
+        val engine = SpatialAudioEngine(context)
+        assertTrue("Voice clarity should be enabled by default", engine.state.value.voiceClarityEnabled)
+        assertEquals("Reverb must default to NONE to avoid noise", ReverbRoomMode.NONE, engine.state.value.reverbMode)
+        assertTrue("Auto-rotate must default to true", PlayerPreferences().autoRotateEnabled)
     }
 
     @Test
@@ -50,7 +65,16 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `launch main activity verify storage card and 3d speakers plus 8 or 16 band eq`() {
+    fun `launch main activity verify storage card voice clarity studio and player auto rotate`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val serviceController = Robolectric.buildService(AuraPlaybackService::class.java).create()
+        val service = serviceController.get()
+        val binder = service.onBind(Intent(MediaSessionService.SERVICE_INTERFACE))
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+            ComponentName(app, AuraPlaybackService::class.java),
+            binder
+        )
+
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("skip_intro_button").assertExists()
         composeRule.onNodeWithTag("skip_intro_button").performClick()
@@ -67,10 +91,12 @@ class ExampleRobolectricTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Open 3D Speakers & 8/16-Band EQ Studio
+        // Open 3D Speakers & 8/16-Band EQ Studio and verify Clear Voice toggle
         composeRule.onNodeWithTag("library_spatial_studio_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dolby_atmos_switch").assertExists()
+        composeRule.onNodeWithTag("voice_clarity_switch").assertExists().performClick()
+        composeRule.onNodeWithTag("voice_clarity_switch").performClick()
         composeRule.onNodeWithTag("speaker_node_0").assertExists().performClick()
         composeRule.onNodeWithTag("speakers_reset_button").assertExists().performClick()
         composeRule.onNodeWithTag("eq_band_mode_toggle").performScrollTo().assertExists()
@@ -78,10 +104,18 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("studio_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("device_storage_permission_card").assertExists()
+        // Open a video item into PlayerScreen and verify sensor auto-rotate + gesture surface
+        composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("video_gesture_surface").assertExists()
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+            composeRule.activity.requestedOrientation
+        )
 
         // Verify DownloadManager initializes cleanly on Main
-        val dm = AuraDownloadUtil.getDownloadManager(ApplicationProvider.getApplicationContext())
+        val dm = AuraDownloadUtil.getDownloadManager(app)
         assertNotNull(dm)
+        serviceController.destroy()
     }
 }

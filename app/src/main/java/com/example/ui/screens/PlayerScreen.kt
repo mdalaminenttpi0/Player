@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.OrientationEventListener
 import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -23,7 +24,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -76,6 +80,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,6 +106,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -148,6 +155,7 @@ import com.example.ui.theme.SpatialCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -156,6 +164,7 @@ private enum class GestureHudType {
     BRIGHTNESS,
     VOLUME,
     SEEK,
+    ZOOM,
     DOUBLE_TAP_BACK,
     DOUBLE_TAP_FORWARD
 }
@@ -235,10 +244,59 @@ fun PlayerScreen(
     var activeHud by remember { mutableStateOf(GestureHudType.NONE) }
     var seekPreviewMs by remember { mutableLongStateOf(0L) }
     var hudText by remember { mutableStateOf("") }
+    var pinchScale by remember(uiState.currentMedia?.id, uiState.activeAspectRatio) {
+        mutableFloatStateOf(1f)
+    }
+    var panOffset by remember(uiState.currentMedia?.id, uiState.activeAspectRatio) {
+        mutableStateOf(Offset.Zero)
+    }
+
+    var manualOrientationHold by remember { mutableStateOf(false) }
+    var targetManualLandscape by remember { mutableStateOf(false) }
+
+    // Smart Auto-Rotate: obeys device accelerometer even if Android Quick Settings auto-rotate is off,
+    // and automatically releases a manual Rotate tap once the physical device aligns with it.
+    LaunchedEffect(preferences.autoRotateEnabled, manualOrientationHold, uiState.isAudioOnlyMode) {
+        if (activity != null && !uiState.isAudioOnlyMode) {
+            if (preferences.autoRotateEnabled && !manualOrientationHold) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            } else if (!preferences.autoRotateEnabled && !manualOrientationHold) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    DisposableEffect(activity, preferences.autoRotateEnabled, manualOrientationHold, targetManualLandscape) {
+        val listener = if (activity != null && preferences.autoRotateEnabled && manualOrientationHold) {
+            object : OrientationEventListener(activity) {
+                override fun onOrientationChanged(orientation: Int) {
+                    if (orientation == ORIENTATION_UNKNOWN) return
+                    val sensorIsLandscape = (orientation in 60..120) || (orientation in 240..300)
+                    val sensorIsPortrait = (orientation in 0..30) || (orientation in 330..359) || (orientation in 150..210)
+                    if ((targetManualLandscape && sensorIsLandscape) || (!targetManualLandscape && sensorIsPortrait)) {
+                        manualOrientationHold = false
+                    }
+                }
+            }.apply { if (canDetectOrientation()) enable() }
+        } else null
+
+        onDispose {
+            listener?.disable()
+        }
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     LaunchedEffect(activeHud) {
-        if (activeHud == GestureHudType.DOUBLE_TAP_BACK || activeHud == GestureHudType.DOUBLE_TAP_FORWARD) {
-            delay(750L)
+        if (activeHud == GestureHudType.DOUBLE_TAP_BACK ||
+            activeHud == GestureHudType.DOUBLE_TAP_FORWARD ||
+            activeHud == GestureHudType.ZOOM
+        ) {
+            delay(850L)
             activeHud = GestureHudType.NONE
         }
     }
@@ -288,6 +346,20 @@ fun PlayerScreen(
                 uiState = uiState,
                 visualPreset = preferences.activeVisualPreset,
                 longPressVibration = preferences.longPressVibration,
+                pinchScale = pinchScale,
+                panOffset = panOffset,
+                onPinchTransform = { newScale, newPan ->
+                    pinchScale = newScale
+                    panOffset = newPan
+                    activeHud = GestureHudType.ZOOM
+                    hudText = if (newScale <= 1.02f) "1.0x Fit"
+                    else String.format(Locale.US, "%.1fx", newScale)
+                },
+                onPinchEnd = {
+                    if (activeHud == GestureHudType.ZOOM) {
+                        // Auto-clear handled by LaunchedEffect(activeHud)
+                    }
+                },
                 onSingleTap = {
                     if (uiState.activeDrawer != PlayerDrawerRoute.NONE) {
                         viewModel.closeDrawer()
@@ -362,7 +434,15 @@ fun PlayerScreen(
             VideoControlsOverlay(
                 uiState = uiState,
                 preferences = preferences,
+                pinchScale = pinchScale,
+                onResetZoom = {
+                    pinchScale = 1f
+                    panOffset = Offset.Zero
+                    activeHud = GestureHudType.ZOOM
+                    hudText = "1.0x Fit"
+                },
                 onBack = {
+                    manualOrientationHold = false
                     activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     onNavigateBack()
                 },
@@ -373,11 +453,15 @@ fun PlayerScreen(
                 onOpenMore = { viewModel.openDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
                 onToggleRotation = {
                     activity?.let { act ->
-                        act.requestedOrientation = if (isLandscape) {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                        } else {
+                        val nextLandscape = !isLandscape
+                        targetManualLandscape = nextLandscape
+                        manualOrientationHold = true
+                        act.requestedOrientation = if (nextLandscape) {
                             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                         }
+                        viewModel.showToast(if (nextLandscape) "Landscape" else "Portrait")
                     }
                 },
                 onToggleMute = { viewModel.toggleMute() },
@@ -495,6 +579,7 @@ fun PlayerScreen(
                     onEqBandChange = { idx, db -> viewModel.spatialAudioEngine.updateBand(idx, db) },
                     onEqEnabledChange = { viewModel.spatialAudioEngine.setEqEnabled(it) },
                     onDolbyAtmosToggle = { viewModel.spatialAudioEngine.setDolbyAtmosEnabled(it) },
+                    onVoiceClarityToggle = { viewModel.spatialAudioEngine.setVoiceClarityEnabled(it) },
                     onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
                     onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
                     onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
@@ -572,6 +657,7 @@ fun PlayerScreen(
                         onEqBandChange = { idx, db -> viewModel.spatialAudioEngine.updateBand(idx, db) },
                         onEqEnabledChange = { viewModel.spatialAudioEngine.setEqEnabled(it) },
                         onDolbyAtmosToggle = { viewModel.spatialAudioEngine.setDolbyAtmosEnabled(it) },
+                        onVoiceClarityToggle = { viewModel.spatialAudioEngine.setVoiceClarityEnabled(it) },
                         onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
                         onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
                         onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
@@ -594,6 +680,10 @@ private fun VideoPlaybackSurfaceLayer(
     uiState: PlayerUiState,
     visualPreset: VisualEnhancerPreset,
     longPressVibration: Boolean,
+    pinchScale: Float,
+    panOffset: Offset,
+    onPinchTransform: (Float, Offset) -> Unit,
+    onPinchEnd: () -> Unit,
     onSingleTap: () -> Unit,
     onDoubleTapLeft: () -> Unit,
     onDoubleTapRight: () -> Unit,
@@ -636,14 +726,17 @@ private fun VideoPlaybackSurfaceLayer(
         }
     }
 
-    var dragAccumulatorX by remember { mutableFloatStateOf(0f) }
-    var dragAccumulatorY by remember { mutableFloatStateOf(0f) }
-    var isHorizontalDrag by remember { mutableStateOf<Boolean?>(null) }
+    var latestScale by remember { mutableFloatStateOf(pinchScale) }
+    var latestPan by remember { mutableStateOf(panOffset) }
+    latestScale = pinchScale
+    latestPan = panOffset
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(Color.Black)
+            .testTag("video_gesture_surface")
             .pointerInput(uiState.isControlsLocked, longPressVibration) {
                 detectTapGestures(
                     onTap = { onSingleTap() },
@@ -663,50 +756,109 @@ private fun VideoPlaybackSurfaceLayer(
                 )
             }
             .pointerInput(uiState.isControlsLocked) {
-                detectDragGestures(
-                    onDragStart = {
-                        dragAccumulatorX = 0f
-                        dragAccumulatorY = 0f
-                        isHorizontalDrag = null
-                    },
-                    onDragEnd = {
-                        if (isHorizontalDrag == true) onHorizontalSeekEnd()
-                        else onVerticalDragEnd()
-                        isHorizontalDrag = null
-                    },
-                    onDragCancel = {
-                        if (isHorizontalDrag == true) onHorizontalSeekEnd()
-                        else onVerticalDragEnd()
-                        isHorizontalDrag = null
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        if (isHorizontalDrag == null) {
-                            if (abs(dragAmount.x) > abs(dragAmount.y) + 2f) {
-                                isHorizontalDrag = true
-                                onHorizontalSeekStart()
-                            } else if (abs(dragAmount.y) > abs(dragAmount.x) + 2f) {
-                                isHorizontalDrag = false
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    if (uiState.isControlsLocked) return@awaitEachGesture
+
+                    var isTransform = false
+                    var isHorizontalDrag: Boolean? = null
+                    var dragSlopPassed = false
+                    var accumDelta = Offset.Zero
+                    var dragAccumY = 0f
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+
+                        if (pressed.size >= 2) {
+                            if (!isTransform) {
+                                isTransform = true
+                                if (isHorizontalDrag == true) {
+                                    onHorizontalSeekEnd()
+                                }
+                                isHorizontalDrag = null
                             }
-                        }
-                        if (isHorizontalDrag == true) {
-                            val deltaMs = (dragAmount.x * 160f).toLong()
-                            onHorizontalSeekDelta(deltaMs)
-                        } else if (isHorizontalDrag == false) {
-                            dragAccumulatorY += -dragAmount.y
-                            val stepThreshold = size.height / 75f
-                            if (abs(dragAccumulatorY) >= stepThreshold) {
-                                val steps = (dragAccumulatorY / stepThreshold).toInt()
-                                dragAccumulatorY -= steps * stepThreshold
-                                if (change.position.x < size.width / 2f) {
-                                    onBrightnessDrag(steps)
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val nextScale = (latestScale * zoomChange).coerceIn(1f, 4f)
+                            val clampedScale = if (nextScale < 1.03f && zoomChange <= 1f) 1f else nextScale
+                            val nextPan = if (clampedScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                val maxX = (size.width * (clampedScale - 1f)) * 0.5f
+                                val maxY = (size.height * (clampedScale - 1f)) * 0.5f
+                                Offset(
+                                    x = (latestPan.x + panChange.x).coerceIn(-maxX, maxX),
+                                    y = (latestPan.y + panChange.y).coerceIn(-maxY, maxY)
+                                )
+                            }
+                            latestScale = clampedScale
+                            latestPan = nextPan
+                            onPinchTransform(clampedScale, nextPan)
+                            event.changes.forEach { it.consume() }
+                        } else if (!isTransform) {
+                            val change = pressed.first()
+                            val delta = change.position - change.previousPosition
+                            accumDelta += delta
+
+                            if (!dragSlopPassed) {
+                                if (abs(accumDelta.x) > 12f || abs(accumDelta.y) > 12f) {
+                                    dragSlopPassed = true
+                                }
+                            }
+
+                            if (dragSlopPassed) {
+                                if (latestScale > 1.05f) {
+                                    // Pan zoomed video smoothly with one finger
+                                    val maxX = (size.width * (latestScale - 1f)) * 0.5f
+                                    val maxY = (size.height * (latestScale - 1f)) * 0.5f
+                                    val nextPan = Offset(
+                                        x = (latestPan.x + delta.x).coerceIn(-maxX, maxX),
+                                        y = (latestPan.y + delta.y).coerceIn(-maxY, maxY)
+                                    )
+                                    latestPan = nextPan
+                                    onPinchTransform(latestScale, nextPan)
+                                    change.consume()
                                 } else {
-                                    onVolumeDrag(steps * 2)
+                                    change.consume()
+                                    if (isHorizontalDrag == null) {
+                                        if (abs(accumDelta.x) > abs(accumDelta.y) + 4f) {
+                                            isHorizontalDrag = true
+                                            onHorizontalSeekStart()
+                                        } else if (abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
+                                            isHorizontalDrag = false
+                                        }
+                                    }
+                                    if (isHorizontalDrag == true) {
+                                        val deltaMs = (delta.x * 160f).toLong()
+                                        onHorizontalSeekDelta(deltaMs)
+                                    } else if (isHorizontalDrag == false) {
+                                        dragAccumY += -delta.y
+                                        val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
+                                        if (abs(dragAccumY) >= stepThreshold) {
+                                            val steps = (dragAccumY / stepThreshold).toInt()
+                                            dragAccumY -= steps * stepThreshold
+                                            if (firstDown.position.x < size.width / 2f) {
+                                                onBrightnessDrag(steps)
+                                            } else {
+                                                onVolumeDrag(steps * 2)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                )
+
+                    if (isTransform) {
+                        onPinchEnd()
+                    } else if (isHorizontalDrag == true) {
+                        onHorizontalSeekEnd()
+                    } else if (isHorizontalDrag == false) {
+                        onVerticalDragEnd()
+                    }
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -715,6 +867,10 @@ private fun VideoPlaybackSurfaceLayer(
             AspectRatioMode.FILL, AspectRatioMode.STRETCH -> Modifier.fillMaxSize()
             else -> Modifier.aspectRatio(uiState.activeAspectRatio.ratioValue ?: videoRatio)
         }.graphicsLayer {
+            scaleX = pinchScale
+            scaleY = pinchScale
+            translationX = panOffset.x
+            translationY = panOffset.y
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 renderEffect = android.graphics.RenderEffect
                     .createColorFilterEffect(ColorMatrixColorFilter(colorMatrix))
@@ -748,6 +904,8 @@ private fun VideoPlaybackSurfaceLayer(
 private fun VideoControlsOverlay(
     uiState: PlayerUiState,
     preferences: PlayerPreferences,
+    pinchScale: Float,
+    onResetZoom: () -> Unit,
     onBack: () -> Unit,
     onCast: () -> Unit,
     onOpenVisualEnhancer: () -> Unit,
@@ -920,6 +1078,12 @@ private fun VideoControlsOverlay(
                             "Display & Boost Tools",
                             onClick = onOpenTools
                         )
+                        if (pinchScale > 1.02f) {
+                            QuickCircleTextPill(
+                                text = String.format(Locale.US, "%.1fx", pinchScale),
+                                onClick = onResetZoom
+                            )
+                        }
                     }
                 }
 
@@ -1346,6 +1510,7 @@ private fun CenterGestureHudLayer(
                     val icon = when (activeHud) {
                         GestureHudType.BRIGHTNESS -> Icons.Rounded.BrightnessHigh
                         GestureHudType.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
+                        GestureHudType.ZOOM -> Icons.Rounded.ZoomIn
                         GestureHudType.DOUBLE_TAP_BACK -> Icons.Rounded.Replay10
                         GestureHudType.DOUBLE_TAP_FORWARD -> Icons.Rounded.Forward10
                         else -> Icons.Rounded.FastForward

@@ -155,5 +155,6 @@ data class PlayerPreferences(
     val spatialAudioEnabled: Boolean = true,
     val dolbyAtmosEnabled: Boolean = true,
     val decoderMode: DecoderMode = DecoderMode.HARDWARE,
-    val showScreenshotButton: Boolean = true
+    val showScreenshotButton: Boolean = true,
+    val autoRotateEnabled: Boolean = true
 )

@@ -140,6 +140,7 @@ fun SpatialAudioEqStudioContent(
     onReverbChange: (ReverbRoomMode) -> Unit,
     onResetFlat: () -> Unit,
     onSaveCustomPreset: (String) -> Unit,
+    onVoiceClarityToggle: (Boolean) -> Unit = {},
     onDone: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -221,6 +222,43 @@ fun SpatialAudioEqStudioContent(
                             checkedTrackColor = EmeraldPrimary
                         )
                     )
+                }
+
+                // Clear Voice & Noise Guard toggle
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianCard,
+                    border = BorderStroke(1.dp, GlassBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Clear Voice & Noise Guard",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Lifts speech clarity & suppresses rumble/hiss",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = audioState.voiceClarityEnabled,
+                            onCheckedChange = onVoiceClarityToggle,
+                            modifier = Modifier.testTag("voice_clarity_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBlack,
+                                checkedTrackColor = SpatialCyan
+                            )
+                        )
+                    }
                 }
 
                 // Switcher between 3D Speakers Controls & Soundstage Radar

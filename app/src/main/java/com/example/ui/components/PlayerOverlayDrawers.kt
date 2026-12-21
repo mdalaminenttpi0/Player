@@ -159,6 +159,7 @@ fun PlayerOverlayDrawerHost(
     onEqBandChange: (Int, Float) -> Unit,
     onEqEnabledChange: (Boolean) -> Unit,
     onDolbyAtmosToggle: (Boolean) -> Unit,
+    onVoiceClarityToggle: (Boolean) -> Unit,
     onBassBoostChange: (Int) -> Unit,
     onVirtualizerChange: (Int) -> Unit,
     onSpatialCoordinatesChange: (Float, Float, Float) -> Unit,
@@ -259,6 +260,7 @@ fun PlayerOverlayDrawerHost(
                 onVolumeChange = onVolumeBoostChange,
                 onDecoderChange = { mode -> onUpdatePrefs { it.copy(decoderMode = mode) } },
                 onScreenshotToggle = { show -> onUpdatePrefs { it.copy(showScreenshotButton = show) } },
+                onAutoRotateToggle = { enabled -> onUpdatePrefs { it.copy(autoRotateEnabled = enabled) } },
                 onOpenColorTuner = { onNavigateDrawer(PlayerDrawerRoute.COLOR_TUNER) },
                 onShare = onShareCurrent,
                 onOpenProperties = { onNavigateDrawer(PlayerDrawerRoute.PROPERTIES) }
@@ -298,6 +300,7 @@ fun PlayerOverlayDrawerHost(
                     onBandChange = onEqBandChange,
                     onEqEnabledChange = onEqEnabledChange,
                     onDolbyAtmosToggle = onDolbyAtmosToggle,
+                    onVoiceClarityToggle = onVoiceClarityToggle,
                     onBassBoostChange = onBassBoostChange,
                     onVirtualizerChange = onVirtualizerChange,
                     onSpatialCoordinatesChange = onSpatialCoordinatesChange,
@@ -1262,6 +1265,7 @@ private fun ToolsBrightnessVolumeDrawer(
     onVolumeChange: (Int) -> Unit,
     onDecoderChange: (DecoderMode) -> Unit,
     onScreenshotToggle: (Boolean) -> Unit,
+    onAutoRotateToggle: (Boolean) -> Unit,
     onOpenColorTuner: () -> Unit,
     onShare: () -> Unit,
     onOpenProperties: () -> Unit
@@ -1328,6 +1332,12 @@ private fun ToolsBrightnessVolumeDrawer(
         }
 
         HorizontalDivider(color = GlassBorder)
+        SettingsToggleRow(
+            title = "Auto-Rotate Screen",
+            subtitle = "Automatically switch between portrait and landscape when tilting your phone.",
+            checked = preferences.autoRotateEnabled,
+            onCheckedChange = onAutoRotateToggle
+        )
         SettingsToggleRow(
             title = "Custom Screenshot Button",
             subtitle = "Show floating frame capture button on player edge.",
