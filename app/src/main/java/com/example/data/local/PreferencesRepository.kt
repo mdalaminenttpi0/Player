@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DecoderMode
@@ -37,6 +38,25 @@ class PreferencesRepository(private val context: Context) {
         val DOLBY_ATMOS_ENABLED = booleanPreferencesKey("dolby_atmos_enabled")
         val DECODER_MODE = stringPreferencesKey("decoder_mode")
         val SHOW_SCREENSHOT_BTN = booleanPreferencesKey("show_screenshot_btn")
+        val STORAGE_TREE_URIS = stringSetPreferencesKey("storage_tree_uris")
+    }
+
+    val storageFolderUrisFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.STORAGE_TREE_URIS] ?: emptySet()
+    }
+
+    suspend fun addStorageFolderUri(uriString: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.STORAGE_TREE_URIS] ?: emptySet()
+            prefs[Keys.STORAGE_TREE_URIS] = current + uriString
+        }
+    }
+
+    suspend fun removeStorageFolderUri(uriString: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.STORAGE_TREE_URIS] ?: emptySet()
+            prefs[Keys.STORAGE_TREE_URIS] = current - uriString
+        }
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data.map { prefs ->

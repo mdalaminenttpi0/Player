@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -139,6 +140,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val preferencesFlow: StateFlow<PlayerPreferences> = preferencesRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerPreferences())
 
+    val grantedFoldersFlow: StateFlow<Set<String>> = preferencesRepository.storageFolderUrisFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    private val _isScanningStorage = MutableStateFlow(false)
+    val isScanningStorageFlow: StateFlow<Boolean> = _isScanningStorage.asStateFlow()
+
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
@@ -156,12 +163,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var sleepTimerJob: Job? = null
     private var preBoostSpeed: Float = 1.0f
+    private var pendingPlayRequest: Pair<MediaEntry, Boolean>? = null
 
     init {
         viewModelScope.launch {
             mediaRepository.ensureSeeded()
+            val folders = preferencesRepository.storageFolderUrisFlow.first()
+            if (folders.isNotEmpty()) {
+                _isScanningStorage.value = true
+                runCatching { mediaRepository.scanStorageTrees(folders) }
+                _isScanningStorage.value = false
+            }
         }
-        connectMediaController()
         startPositionTicker()
         syncSystemVolumeInitial()
     }
@@ -175,6 +188,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun connectMediaController() {
+        if (controllerFuture != null) return
         val sessionToken = SessionToken(app, ComponentName(app, AuraPlaybackService::class.java))
         val future = MediaController.Builder(app, sessionToken).buildAsync()
         controllerFuture = future
@@ -184,6 +198,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val controller = future.get()
                     _playerFlow.value = controller
                     attachPlayerListeners(controller)
+                    pendingPlayRequest?.let { (entry, forceAudio) ->
+                        pendingPlayRequest = null
+                        playMedia(entry, forceAudio)
+                    }
                 }
             },
             ContextCompat.getMainExecutor(app)
@@ -377,17 +395,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             applyRepeatModeToPlayer(player, _uiState.value.repeatMode)
             player.prepare()
             player.play()
+        } else {
+            pendingPlayRequest = entry to forceAudioMode
+            connectMediaController()
         }
     }
 
     private fun buildMediaItem(entry: MediaEntry): MediaItem {
+        val artwork = entry.thumbnailUri?.let { Uri.parse(it) }
+            ?: Uri.parse("android.resource://${app.packageName}/${com.example.R.drawable.ic_aura_emblem_1797837308343}")
         val builder = MediaItem.Builder()
             .setMediaId(entry.id)
             .setUri(entry.uri)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(entry.title)
-                    .setArtist(entry.artistOrChannel)
+                    .setDisplayTitle(entry.title)
+                    .setArtist("${entry.artistOrChannel} • ${entry.resolutionLabel}")
+                    .setSubtitle(entry.audioCodecLabel)
+                    .setArtworkUri(artwork)
+                    .setMediaType(
+                        if (entry.mediaType == MediaType.AUDIO) MediaMetadata.MEDIA_TYPE_MUSIC
+                        else MediaMetadata.MEDIA_TYPE_VIDEO
+                    )
                     .build()
             )
         entry.mimeType?.let { builder.setMimeType(it) }
@@ -725,6 +755,47 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val entry = mediaRepository.addLocalUri(uri, forcedType)
             if (autoPlay) playMedia(entry)
+        }
+    }
+
+    fun addMultipleLocalMedia(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            var lastEntry: MediaEntry? = null
+            uris.forEach { uri ->
+                lastEntry = mediaRepository.addLocalUri(uri, null)
+            }
+            showToast("Added ${uris.size} media file(s) from device")
+            if (uris.size == 1 && lastEntry != null) {
+                playMedia(lastEntry!!)
+            }
+        }
+    }
+
+    fun grantStorageFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _isScanningStorage.value = true
+            preferencesRepository.addStorageFolderUri(treeUri.toString())
+            val count = runCatching { mediaRepository.scanSingleTree(treeUri) }.getOrDefault(0)
+            _isScanningStorage.value = false
+            showToast(
+                if (count > 0) "Synced $count video & audio files from storage"
+                else "Folder linked (no media files found here)"
+            )
+        }
+    }
+
+    fun rescanDeviceStorage() {
+        viewModelScope.launch {
+            val folders = grantedFoldersFlow.value
+            if (folders.isEmpty()) {
+                showToast("Grant folder access first to scan device storage")
+                return@launch
+            }
+            _isScanningStorage.value = true
+            val count = runCatching { mediaRepository.scanStorageTrees(folders) }.getOrDefault(0)
+            _isScanningStorage.value = false
+            showToast("Scanned device storage: $count files synced")
         }
     }
 

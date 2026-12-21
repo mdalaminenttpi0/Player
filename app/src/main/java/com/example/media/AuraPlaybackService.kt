@@ -13,19 +13,37 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.Aura3DApplication
 import com.example.MainActivity
+import com.example.R
 
 @UnstableApi
 class AuraPlaybackService : MediaSessionService() {
+
+    companion object {
+        private const val PLAYBACK_CHANNEL_ID = "aa_player_playback_channel"
+        private const val PLAYBACK_NOTIFICATION_ID = 1001
+    }
 
     private var mediaSession: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
         val app = application as Aura3DApplication
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(PLAYBACK_CHANNEL_ID)
+            .setChannelName(R.string.playback_channel_name)
+            .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_notification_aa)
+            }
+        setMediaNotificationProvider(notificationProvider)
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -74,6 +92,9 @@ class AuraPlaybackService : MediaSessionService() {
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -95,8 +116,21 @@ class AuraPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val seekBackButton = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
+            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
+            .setDisplayName("Rewind 10s")
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+            .build()
+
+        val seekForwardButton = CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
+            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
+            .setDisplayName("Forward 10s")
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
+            .build()
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(pendingIntent)
+            .setMediaButtonPreferences(listOf(seekBackButton, seekForwardButton))
             .build()
     }
 

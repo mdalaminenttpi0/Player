@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,12 +26,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.RawResourceDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
@@ -48,6 +51,7 @@ fun LaunchIntroScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var finished by remember { mutableStateOf(false) }
 
     fun completeOnce() {
@@ -58,40 +62,62 @@ fun LaunchIntroScreen(
     }
 
     val splashPlayer = remember {
-        val rawUri = Uri.parse("android.resource://${context.packageName}/${R.raw.intro_splash}")
-        ExoPlayer.Builder(context)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                false
-            )
-            .build()
-            .apply {
-                repeatMode = Player.REPEAT_MODE_OFF
-                setMediaItem(MediaItem.fromUri(rawUri))
-                prepare()
-                playWhenReady = true
-            }
+        runCatching {
+            val rawUri = RawResourceDataSource.buildRawResourceUri(R.raw.intro_splash)
+            ExoPlayer.Builder(context)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    false
+                )
+                .build()
+                .apply {
+                    repeatMode = Player.REPEAT_MODE_OFF
+                    setMediaItem(MediaItem.fromUri(rawUri))
+                    prepare()
+                    playWhenReady = true
+                }
+        }.getOrNull()
     }
 
-    DisposableEffect(splashPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+    LaunchedEffect(splashPlayer) {
+        if (splashPlayer == null) {
+            completeOnce()
+        }
+    }
+
+    DisposableEffect(splashPlayer, lifecycleOwner) {
+        val player = splashPlayer
+        if (player == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        completeOnce()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
                     completeOnce()
                 }
             }
-
-            override fun onPlayerError(error: PlaybackException) {
-                completeOnce()
+            val lifecycleObserver = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> player.pause()
+                    Lifecycle.Event.ON_RESUME -> if (!finished) player.play()
+                    else -> Unit
+                }
             }
-        }
-        splashPlayer.addListener(listener)
-        onDispose {
-            splashPlayer.removeListener(listener)
-            splashPlayer.release()
+            player.addListener(listener)
+            lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                player.removeListener(listener)
+                player.release()
+            }
         }
     }
 
@@ -106,12 +132,14 @@ fun LaunchIntroScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        ContentFrame(
-            player = splashPlayer,
-            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (splashPlayer != null) {
+            ContentFrame(
+                player = splashPlayer,
+                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         Surface(
             shape = RoundedCornerShape(20.dp),

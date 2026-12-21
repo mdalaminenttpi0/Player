@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -108,6 +110,7 @@ import kotlin.math.roundToInt
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
+    DEVICE("Device Storage"),
     VIDEO_4K("4K & Video"),
     AUDIO_3D("3D Audio"),
     CLOUD("Cloud Streams"),
@@ -123,20 +126,31 @@ fun LibraryScreen(
     onOpenSpatialStudio: () -> Unit,
     onPickVisualVideo: () -> Unit,
     onOpenLocalDocument: () -> Unit,
+    onGrantStorageFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val library by viewModel.libraryFlow.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val spatialState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
+    val grantedFolders by viewModel.grantedFoldersFlow.collectAsStateWithLifecycle()
+    val isScanningStorage by viewModel.isScanningStorageFlow.collectAsStateWithLifecycle()
 
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by remember { mutableStateOf("") }
     var showAddStreamDialog by remember { mutableStateOf(false) }
 
+    val deviceVideoCount = remember(library) {
+        library.count { it.sourceType == MediaSourceType.LOCAL && it.mediaType == MediaType.VIDEO }
+    }
+    val deviceAudioCount = remember(library) {
+        library.count { it.sourceType == MediaSourceType.LOCAL && it.mediaType == MediaType.AUDIO }
+    }
+
     val filteredMedia = remember(library, selectedFilter, searchQuery) {
         library.filter { entry ->
             val matchesFilter = when (selectedFilter) {
                 LibraryFilter.ALL -> true
+                LibraryFilter.DEVICE -> entry.sourceType == MediaSourceType.LOCAL
                 LibraryFilter.VIDEO_4K -> entry.mediaType == MediaType.VIDEO
                 LibraryFilter.AUDIO_3D -> entry.mediaType == MediaType.AUDIO
                 LibraryFilter.CLOUD -> entry.sourceType == MediaSourceType.CLOUD_STREAM
@@ -293,6 +307,104 @@ fun LibraryScreen(
                     onClick = { showAddStreamDialog = true },
                     modifier = Modifier.weight(1f).testTag("add_stream_button")
                 )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Device Storage Permission & Auto-Discovery Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianCard,
+                border = BorderStroke(
+                    1.dp,
+                    if (grantedFolders.isNotEmpty()) EmeraldPrimary.copy(alpha = 0.45f) else SpatialCyan.copy(alpha = 0.4f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("device_storage_permission_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (grantedFolders.isNotEmpty()) EmeraldContainer else SpatialCyan.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isScanningStorage) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = EmeraldBright
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.SdStorage,
+                                contentDescription = null,
+                                tint = if (grantedFolders.isNotEmpty()) EmeraldBright else SpatialCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (grantedFolders.isEmpty()) "Show Phone Videos & Audio"
+                            else "Device Storage Linked (${grantedFolders.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (grantedFolders.isEmpty()) "Allow folder access to browse storage media here"
+                            else "$deviceVideoCount videos • $deviceAudioCount audio tracks synced",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (grantedFolders.isNotEmpty()) {
+                        IconButton(
+                            onClick = { viewModel.rescanDeviceStorage() },
+                            modifier = Modifier.testTag("rescan_storage_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.action_rescan_storage),
+                                tint = EmeraldBright
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (grantedFolders.isEmpty()) EmeraldPrimary else ObsidianElevated,
+                        border = if (grantedFolders.isNotEmpty()) BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.5f)) else null,
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onGrantStorageFolder)
+                            .testTag("grant_storage_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = if (grantedFolders.isEmpty()) stringResource(R.string.action_grant_storage) else "+ Folder",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (grantedFolders.isEmpty()) ObsidianBlack else EmeraldBright
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))

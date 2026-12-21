@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -75,15 +76,33 @@ class MainActivity : ComponentActivity() {
                 val playerViewModel: PlayerViewModel = viewModel()
                 val navController = rememberNavController()
 
-                // Zero-permission Photo Picker for videos
+                // Zero-permission Photo Picker for selecting one or multiple videos
                 val videoPickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.PickVisualMedia()
-                ) { uri ->
-                    uri?.let {
-                        playerViewModel.addLocalMedia(it, autoPlay = true)
-                        navController.navigate(RoutePlayer) {
-                            launchSingleTop = true
+                    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
+                ) { uris ->
+                    if (uris.isNotEmpty()) {
+                        playerViewModel.addMultipleLocalMedia(uris)
+                        if (uris.size == 1) {
+                            navController.navigate(RoutePlayer) {
+                                launchSingleTop = true
+                            }
                         }
+                    }
+                }
+
+                // Storage Access Framework folder permission for scanning device videos & audio
+                val storageFolderLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { treeUri ->
+                    treeUri?.let {
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                it,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) {
+                        }
+                        playerViewModel.grantStorageFolder(it)
                     }
                 }
 
@@ -127,18 +146,6 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) { }
 
-                LaunchedEffect(Unit) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val granted = ContextCompat.checkSelfPermission(
-                            this@MainActivity,
-                            Manifest.permission.POST_NOTIFICATIONS
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!granted) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    }
-                }
-
                 NavHost(
                     navController = navController,
                     startDestination = RouteSplash,
@@ -147,15 +154,28 @@ class MainActivity : ComponentActivity() {
                     composable<RouteSplash> {
                         LaunchIntroScreen(
                             onFinished = {
-                                navController.navigate(RouteLibrary) {
-                                    popUpTo<RouteSplash> { inclusive = true }
-                                    launchSingleTop = true
+                                if (navController.currentDestination?.hasRoute<RouteSplash>() == true) {
+                                    navController.navigate(RouteLibrary) {
+                                        popUpTo<RouteSplash> { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             }
                         )
                     }
 
                     composable<RouteLibrary> {
+                        LaunchedEffect(Unit) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!granted) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                        }
                         LibraryScreen(
                             viewModel = playerViewModel,
                             onOpenPlayer = {
@@ -171,6 +191,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenLocalDocument = {
                                 openMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                            },
+                            onGrantStorageFolder = {
+                                storageFolderLauncher.launch(null)
                             }
                         )
                     }
@@ -279,9 +302,12 @@ private fun SpatialStudioFullScreen(
                 onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
                 onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
                 onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
+                onToggleSpeakerChannel = { idx -> viewModel.spatialAudioEngine.toggleSpeakerChannel(idx) },
+                onResetSpeakers = { viewModel.spatialAudioEngine.resetSpeakers() },
                 onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
                 onResetFlat = { viewModel.spatialAudioEngine.resetFlat() },
                 onSaveCustomPreset = { viewModel.saveCurrentAsCustomEqPreset(it) },
+                onDone = onBack,
                 modifier = Modifier.weight(1f)
             )
         }

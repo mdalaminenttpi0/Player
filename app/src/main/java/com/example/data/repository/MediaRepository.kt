@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.media3.common.util.UnstableApi
 import com.example.data.local.AuraDatabase
@@ -34,6 +35,11 @@ class MediaRepository(
     private val bookmarkDao = database.bookmarkDao()
     private val eqPresetDao = database.eqPresetDao()
 
+    companion object {
+        private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v", "ts", "flv", "wmv")
+        private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "alac", "aiff")
+    }
+
     val mediaLibraryFlow: Flow<List<MediaEntry>> = combine(
         mediaDao.observeAllMedia(),
         AuraDownloadUtil.downloadsMap
@@ -60,12 +66,145 @@ class MediaRepository(
             if (mediaDao.getMediaCount() == 0) {
                 mediaDao.upsertAll(SampleCloudCatalog.defaultStreams.map { MediaEntity.fromDomain(it) })
             }
-            AuraDownloadUtil.getDownloadManager(context)
+            runCatching { AuraDownloadUtil.getDownloadCache(context) }
         }
+        withContext(Dispatchers.Main) {
+            runCatching { AuraDownloadUtil.getDownloadManager(context) }
+        }
+    }
+
+    suspend fun scanStorageTrees(treeUriStrings: Set<String>): Int = withContext(Dispatchers.IO) {
+        var totalDiscovered = 0
+        for (rawUri in treeUriStrings) {
+            val treeUri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: continue
+            totalDiscovered += scanSingleTree(treeUri)
+        }
+        totalDiscovered
+    }
+
+    suspend fun scanSingleTree(treeUri: Uri): Int = withContext(Dispatchers.IO) {
+        val discovered = mutableListOf<MediaEntity>()
+        val visited = mutableSetOf<String>()
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext 0
+        queue.add(rootDocId to 0)
+
+        while (queue.isNotEmpty() && discovered.size < 400) {
+            val (docId, depth) = queue.removeFirst()
+            if (!visited.add(docId) || depth > 5) continue
+
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            )
+
+            runCatching {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+                    while (cursor.moveToNext() && discovered.size < 400) {
+                        val childId = if (idIdx >= 0) cursor.getString(idIdx) else null
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx) else "Media File"
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                        if (childId.isNullOrBlank()) continue
+
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (name?.startsWith(".") != true) {
+                                queue.add(childId to (depth + 1))
+                            }
+                            continue
+                        }
+
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        val isVideo = mime?.startsWith("video/") == true || ext in VIDEO_EXTENSIONS
+                        val isAudio = mime?.startsWith("audio/") == true || ext in AUDIO_EXTENSIONS
+                        if (!isVideo && !isAudio) continue
+
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        val docUriStr = docUri.toString()
+                        val existing = mediaDao.findByUri(docUriStr)
+                        if (existing != null) {
+                            discovered.add(existing)
+                            continue
+                        }
+
+                        val meta = extractMetadataQuick(docUri, isVideo)
+                        val mediaType = if (isVideo) MediaType.VIDEO else MediaType.AUDIO
+                        val stableId = "dev_${docUriStr.hashCode().toUInt()}"
+                        val entry = MediaEntry(
+                            id = stableId,
+                            title = name,
+                            uri = docUriStr,
+                            mediaType = mediaType,
+                            sourceType = MediaSourceType.LOCAL,
+                            mimeType = mime ?: if (isVideo) "video/*" else "audio/*",
+                            durationMs = meta.durationMs,
+                            resolutionLabel = meta.resolutionLabel,
+                            audioCodecLabel = if (isVideo) "Device Spatial Multi-Track" else "Device Lossless Audio",
+                            isDolbyAtmos = true,
+                            is4K = meta.is4K,
+                            artistOrChannel = "Device Storage",
+                            queueOrder = -1,
+                            addedAt = System.currentTimeMillis()
+                        )
+                        discovered.add(MediaEntity.fromDomain(entry))
+                    }
+                }
+            }
+        }
+
+        if (discovered.isNotEmpty()) {
+            mediaDao.upsertAll(discovered)
+        }
+        discovered.size
+    }
+
+    private data class QuickMediaMeta(
+        val durationMs: Long,
+        val resolutionLabel: String,
+        val is4K: Boolean
+    )
+
+    private fun extractMetadataQuick(uri: Uri, isVideo: Boolean): QuickMediaMeta {
+        var durationMs = 0L
+        var width = 0
+        var height = 0
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            if (isVideo) {
+                width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                    ?.toIntOrNull() ?: 0
+                height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                    ?.toIntOrNull() ?: 0
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+        val is4K = maxOf(width, height) >= 2160
+        val resLabel = when {
+            !isVideo -> "Hi-Res Audio"
+            maxOf(width, height) >= 3840 -> "4K UHD"
+            maxOf(width, height) >= 2560 -> "1440p QHD"
+            maxOf(width, height) >= 1920 -> "1080p HD"
+            height > 0 -> "${height}p"
+            else -> "Device Video"
+        }
+        return QuickMediaMeta(durationMs, resLabel, is4K)
     }
 
     suspend fun addLocalUri(uri: Uri, forcedMediaType: MediaType? = null): MediaEntry =
         withContext(Dispatchers.IO) {
+            mediaDao.findByUri(uri.toString())?.let { return@withContext it.toDomain() }
+
             val displayName = resolveDisplayName(uri)
             val mime = context.contentResolver.getType(uri)
             var durationMs = 0L

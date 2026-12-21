@@ -1,14 +1,17 @@
 <resources>
     <string name="app_name">AA player</string>
     <string name="download_channel_name">Offline Media Downloads</string>
+    <string name="playback_channel_name">AA player Media Controls</string>
     <string name="library_title">AA player</string>
     <string name="library_subtitle">4K Spatial Video &amp; Dolby Atmos Audio</string>
     <string name="action_pick_video">Pick Video</string>
     <string name="action_open_file">Open Media</string>
     <string name="action_add_stream">Cloud URL</string>
+    <string name="action_grant_storage">Allow Storage</string>
+    <string name="action_rescan_storage">Rescan</string>
     <string name="action_spatial_studio">3D Sound &amp; EQ</string>
     <string name="empty_library_title">No media in this view</string>
-    <string name="empty_library_tip">Pick a local 4K video, audio track, or add a cloud stream URL to begin.</string>
+    <string name="empty_library_tip">Allow device storage folder access, pick videos/audio, or add a cloud stream URL to begin.</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_play_pause">Play or pause</string>
     <string name="cd_seek_back">Rewind 10 seconds</string>

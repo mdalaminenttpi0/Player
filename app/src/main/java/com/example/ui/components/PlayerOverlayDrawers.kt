@@ -162,6 +162,8 @@ fun PlayerOverlayDrawerHost(
     onBassBoostChange: (Int) -> Unit,
     onVirtualizerChange: (Int) -> Unit,
     onSpatialCoordinatesChange: (Float, Float, Float) -> Unit,
+    onToggleSpeakerChannel: (Int) -> Unit,
+    onResetSpeakers: () -> Unit,
     onReverbChange: (ReverbRoomMode) -> Unit,
     onResetEqFlat: () -> Unit,
     onSaveCustomEqPreset: (String) -> Unit,
@@ -287,7 +289,7 @@ fun PlayerOverlayDrawerHost(
                 onDelete = onDeleteBookmark
             )
             PlayerDrawerRoute.EQUALIZER_3D -> Column(modifier = Modifier.fillMaxSize()) {
-                DrawerHeader(title = "3D Sound & 16-Band EQ", onBack = onClose)
+                DrawerHeader(title = "3D Speakers & 16-Band EQ", onBack = onClose)
                 SpatialAudioEqStudioContent(
                     audioState = spatialAudioState,
                     spectrum = spectrum,
@@ -299,9 +301,12 @@ fun PlayerOverlayDrawerHost(
                     onBassBoostChange = onBassBoostChange,
                     onVirtualizerChange = onVirtualizerChange,
                     onSpatialCoordinatesChange = onSpatialCoordinatesChange,
+                    onToggleSpeakerChannel = onToggleSpeakerChannel,
+                    onResetSpeakers = onResetSpeakers,
                     onReverbChange = onReverbChange,
                     onResetFlat = onResetEqFlat,
-                    onSaveCustomPreset = onSaveCustomEqPreset
+                    onSaveCustomPreset = onSaveCustomEqPreset,
+                    onDone = onClose
                 )
             }
             PlayerDrawerRoute.NONE -> Unit

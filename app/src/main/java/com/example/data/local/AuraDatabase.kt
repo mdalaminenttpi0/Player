@@ -170,6 +170,9 @@ interface MediaDao {
     @Query("SELECT COUNT(*) FROM media_items")
     suspend fun getMediaCount(): Int
 
+    @Query("SELECT * FROM media_items WHERE uri = :uri LIMIT 1")
+    suspend fun findByUri(uri: String): MediaEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMedia(entity: MediaEntity)
 

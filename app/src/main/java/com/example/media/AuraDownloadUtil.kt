@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.Executors
@@ -50,7 +51,7 @@ object AuraDownloadUtil {
     private var upstreamFactory: DataSource.Factory? = null
     private var cacheDataSourceFactory: DataSource.Factory? = null
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _downloadsMap = MutableStateFlow<Map<String, DownloadProgressInfo>>(emptyMap())
     val downloadsMap: StateFlow<Map<String, DownloadProgressInfo>> = _downloadsMap.asStateFlow()
 
@@ -132,18 +133,18 @@ object AuraDownloadUtil {
                     download: Download,
                     finalException: Exception?
                 ) {
-                    refreshSnapshot(downloadManager)
+                    refreshSnapshotAsync(downloadManager)
                 }
 
                 override fun onDownloadRemoved(
                     downloadManager: DownloadManager,
                     download: Download
                 ) {
-                    refreshSnapshot(downloadManager)
+                    refreshSnapshotAsync(downloadManager)
                 }
             })
             downloadManager = dm
-            refreshSnapshot(dm)
+            refreshSnapshotAsync(dm)
             startProgressPolling(dm)
         }
         return downloadManager!!
@@ -152,15 +153,25 @@ object AuraDownloadUtil {
     private fun startProgressPolling(dm: DownloadManager) {
         scope.launch {
             while (true) {
-                if (dm.currentDownloads.isNotEmpty()) {
-                    refreshSnapshot(dm)
+                val hasActive = runCatching { dm.currentDownloads.isNotEmpty() }.getOrDefault(false)
+                if (hasActive) {
+                    refreshSnapshotAsync(dm)
                 }
                 delay(650L)
             }
         }
     }
 
-    fun refreshSnapshot(dm: DownloadManager) {
+    fun refreshSnapshotAsync(dm: DownloadManager) {
+        scope.launch {
+            val map = withContext(Dispatchers.IO) {
+                buildSnapshotMap(dm)
+            }
+            _downloadsMap.value = map
+        }
+    }
+
+    private fun buildSnapshotMap(dm: DownloadManager): Map<String, DownloadProgressInfo> {
         val map = mutableMapOf<String, DownloadProgressInfo>()
         try {
             val cursor = dm.downloadIndex.getDownloads()
@@ -184,9 +195,9 @@ object AuraDownloadUtil {
                     )
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
-        _downloadsMap.value = map
+        return map
     }
 
     fun startOfflineDownload(context: Context, entry: MediaEntry) {

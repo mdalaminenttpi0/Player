@@ -42,6 +42,7 @@ data class SpatialAudioState(
     val loudnessGainMb: Int = 250,    // 0..1500
     val volumeBoostPercent: Int = 100, // 0..250
     val dolbyAtmosEnabled: Boolean = true,
+    val speakerChannelsEnabled: List<Boolean> = List(8) { true }, // FL, C, FR, SR, RR, RL, SL, Sub/Atmos
     val hardwareStatus: SpatialHardwareStatus = SpatialHardwareStatus()
 )
 
@@ -87,8 +88,8 @@ class SpatialAudioEngine(private val context: Context) {
                         immersiveLevelLabel = levelLabel
                     )
                 } else SpatialHardwareStatus(isApiSupported = true)
-            } catch (e: Exception) {
-                Log.w(TAG, "Spatializer query failed", e)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Spatializer query failed", t)
                 SpatialHardwareStatus()
             }
         } else {
@@ -118,8 +119,8 @@ class SpatialAudioEngine(private val context: Context) {
                 dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
                     enabled = true
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "DynamicsProcessing init failed, falling back to legacy Equalizer", e)
+            } catch (t: Throwable) {
+                Log.w(TAG, "DynamicsProcessing init failed, falling back to legacy Equalizer", t)
                 initLegacyEqualizer(audioSessionId)
             }
         } else {
@@ -128,27 +129,27 @@ class SpatialAudioEngine(private val context: Context) {
 
         try {
             bassBoostEffect = BassBoost(0, audioSessionId).apply { enabled = true }
-        } catch (e: Exception) {
-            Log.w(TAG, "BassBoost init failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "BassBoost init failed", t)
         }
 
         try {
             @Suppress("DEPRECATION")
             virtualizerEffect = Virtualizer(0, audioSessionId).apply { enabled = true }
-        } catch (e: Exception) {
-            Log.w(TAG, "Virtualizer init failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Virtualizer init failed", t)
         }
 
         try {
             presetReverb = PresetReverb(0, audioSessionId).apply { enabled = true }
-        } catch (e: Exception) {
-            Log.w(TAG, "PresetReverb init failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "PresetReverb init failed", t)
         }
 
         try {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = true }
-        } catch (e: Exception) {
-            Log.w(TAG, "LoudnessEnhancer init failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "LoudnessEnhancer init failed", t)
         }
 
         applyCurrentParameters()
@@ -158,8 +159,8 @@ class SpatialAudioEngine(private val context: Context) {
     private fun initLegacyEqualizer(audioSessionId: Int) {
         try {
             legacyEqualizer = Equalizer(0, audioSessionId).apply { enabled = true }
-        } catch (e: Exception) {
-            Log.w(TAG, "Legacy Equalizer init failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Legacy Equalizer init failed", t)
         }
     }
 
@@ -239,8 +240,33 @@ class SpatialAudioEngine(private val context: Context) {
         applyCurrentParameters()
     }
 
+    fun toggleSpeakerChannel(index: Int) {
+        val current = _state.value.speakerChannelsEnabled
+        if (index !in current.indices) return
+        val updated = current.toMutableList()
+        updated[index] = !updated[index]
+        _state.value = _state.value.copy(speakerChannelsEnabled = updated)
+        applyCurrentParameters()
+    }
+
+    fun resetSpeakers() {
+        _state.value = _state.value.copy(
+            speakerChannelsEnabled = List(8) { true },
+            spatialAzimuthDeg = 0f,
+            spatialElevationDeg = 42f,
+            spatialWidth = 0.92f
+        )
+        applyCurrentParameters()
+    }
+
     private fun applyCurrentParameters() {
         val current = _state.value
+        val speakers = current.speakerChannelsEnabled
+        val leftActiveCount = listOf(0, 5, 6).count { speakers.getOrElse(it) { true } }
+        val rightActiveCount = listOf(2, 3, 4).count { speakers.getOrElse(it) { true } }
+        val centerActive = speakers.getOrElse(1) { true }
+        val surroundActiveCount = listOf(3, 4, 5, 6).count { speakers.getOrElse(it) { true } }
+        val subAtmosActive = speakers.getOrElse(7) { true }
 
         // Apply 16-band EQ + Spatial Azimuth/Elevation tonal shaping via DynamicsProcessing (API 28+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -250,9 +276,9 @@ class SpatialAudioEngine(private val context: Context) {
                     val eq = DynamicsProcessing.Eq(true, true, EQ_BAND_COUNT)
                     val azimuthRad = Math.toRadians(current.spatialAzimuthDeg.toDouble())
                     val elevationFactor = (current.spatialElevationDeg / 90f)
-                    val leftBias = (-sin(azimuthRad) * 2.5).toFloat()
-                    val rightBias = (sin(azimuthRad) * 2.5).toFloat()
-                    val frontPresence = (cos(azimuthRad) * 1.5).toFloat()
+                    val leftBias = (-sin(azimuthRad) * 2.5).toFloat() + (leftActiveCount - 3) * 1.4f
+                    val rightBias = (sin(azimuthRad) * 2.5).toFloat() + (rightActiveCount - 3) * 1.4f
+                    val frontPresence = (cos(azimuthRad) * 1.5).toFloat() + if (centerActive) 0f else -2.5f
 
                     val freqs = EqPresetsCatalog.bandFrequenciesHz
                     for (channel in 0..1) {
@@ -260,7 +286,7 @@ class SpatialAudioEngine(private val context: Context) {
                         for (band in 0 until EQ_BAND_COUNT) {
                             val baseGain = if (current.eqEnabled) current.bandsDb[band] else 0f
                             // Subtle elevation air boost (8k-20kHz) + Atmos spatial contour
-                            val heightAirBoost = if (current.dolbyAtmosEnabled && band >= 10) {
+                            val heightAirBoost = if (current.dolbyAtmosEnabled && subAtmosActive && band >= 10) {
                                 elevationFactor * 2.2f
                             } else 0f
                             val presenceBoost = if (band in 6..9) frontPresence * 0.5f else 0f
@@ -321,7 +347,8 @@ class SpatialAudioEngine(private val context: Context) {
         bassBoostEffect?.let { bb ->
             try {
                 if (bb.strengthSupported) {
-                    bb.setStrength(current.bassBoost.coerceIn(0, 1000).toShort())
+                    val effectiveBass = if (subAtmosActive) current.bassBoost else (current.bassBoost * 0.4f).toInt()
+                    bb.setStrength(effectiveBass.coerceIn(0, 1000).toShort())
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "BassBoost apply failed", e)
@@ -333,8 +360,9 @@ class SpatialAudioEngine(private val context: Context) {
             try {
                 @Suppress("DEPRECATION")
                 if (virt.strengthSupported) {
+                    val surroundScale = (surroundActiveCount / 4f).coerceIn(0.15f, 1f)
                     val effectiveStrength = if (current.dolbyAtmosEnabled) {
-                        (current.virtualizer3D * current.spatialWidth).toInt().coerceIn(0, 1000)
+                        (current.virtualizer3D * current.spatialWidth * surroundScale).toInt().coerceIn(0, 1000)
                     } else 0
                     @Suppress("DEPRECATION")
                     virt.setStrength(effectiveStrength.toShort())

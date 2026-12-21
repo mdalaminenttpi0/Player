@@ -498,6 +498,8 @@ fun PlayerScreen(
                     onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
                     onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
                     onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
+                    onToggleSpeakerChannel = { idx -> viewModel.spatialAudioEngine.toggleSpeakerChannel(idx) },
+                    onResetSpeakers = { viewModel.spatialAudioEngine.resetSpeakers() },
                     onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
                     onResetEqFlat = { viewModel.spatialAudioEngine.resetFlat() },
                     onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) }
@@ -573,6 +575,8 @@ fun PlayerScreen(
                         onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
                         onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
                         onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
+                        onToggleSpeakerChannel = { idx -> viewModel.spatialAudioEngine.toggleSpeakerChannel(idx) },
+                        onResetSpeakers = { viewModel.spatialAudioEngine.resetSpeakers() },
                         onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
                         onResetEqFlat = { viewModel.spatialAudioEngine.resetFlat() },
                         onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) }
