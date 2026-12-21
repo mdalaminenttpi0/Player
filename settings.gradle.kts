@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Aura3D"
+rootProject.name = "AA player"
 
 include(":app")

@@ -43,12 +43,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.PlayerViewModel
 import com.example.ui.components.SpatialAudioEqStudioContent
+import com.example.ui.screens.LaunchIntroScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.theme.Aura3DTheme
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.TextPrimary
 import kotlinx.serialization.Serializable
+
+@Serializable
+object RouteSplash
 
 @Serializable
 object RouteLibrary
@@ -137,9 +141,20 @@ class MainActivity : ComponentActivity() {
 
                 NavHost(
                     navController = navController,
-                    startDestination = RouteLibrary,
+                    startDestination = RouteSplash,
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    composable<RouteSplash> {
+                        LaunchIntroScreen(
+                            onFinished = {
+                                navController.navigate(RouteLibrary) {
+                                    popUpTo<RouteSplash> { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+
                     composable<RouteLibrary> {
                         LibraryScreen(
                             viewModel = playerViewModel,

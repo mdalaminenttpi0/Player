@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Aura3D</string>
+    <string name="app_name">AA player</string>
     <string name="download_channel_name">Offline Media Downloads</string>
-    <string name="library_title">Aura3D Cinema</string>
+    <string name="library_title">AA player</string>
     <string name="library_subtitle">4K Spatial Video &amp; Dolby Atmos Audio</string>
     <string name="action_pick_video">Pick Video</string>
     <string name="action_open_file">Open Media</string>
