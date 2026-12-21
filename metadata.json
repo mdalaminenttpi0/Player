@@ -1,0 +1,6 @@
+{
+  "name": "Aura3D",
+  "description": "Ultra 3D spatial video and audio player with Dolby Atmos support, 16-band equalizer, 4K playback, custom visualizers, and offline downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

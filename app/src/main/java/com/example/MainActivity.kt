@@ -1,0 +1,274 @@
+package com.example
+
+import android.Manifest
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.PlayerViewModel
+import com.example.ui.components.SpatialAudioEqStudioContent
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.PlayerScreen
+import com.example.ui.theme.Aura3DTheme
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.TextPrimary
+import kotlinx.serialization.Serializable
+
+@Serializable
+object RouteLibrary
+
+@Serializable
+object RoutePlayer
+
+@Serializable
+object RouteSpatialStudio
+
+@UnstableApi
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            Aura3DTheme {
+                val playerViewModel: PlayerViewModel = viewModel()
+                val navController = rememberNavController()
+
+                // Zero-permission Photo Picker for videos
+                val videoPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickVisualMedia()
+                ) { uri ->
+                    uri?.let {
+                        playerViewModel.addLocalMedia(it, autoPlay = true)
+                        navController.navigate(RoutePlayer) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+
+                // Storage Access Framework OpenDocument for MKV/MP4/FLAC/MP3/WAV/etc.
+                val openMediaLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    uri?.let {
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                it,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) {
+                        }
+                        playerViewModel.addLocalMedia(it, autoPlay = true)
+                        navController.navigate(RoutePlayer) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+
+                // External subtitle file picker (.srt / .vtt / .ass)
+                val subtitlePickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    uri?.let {
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                it,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) {
+                        }
+                        playerViewModel.attachExternalSubtitle(it)
+                    }
+                }
+
+                // Graceful Android 13+ notification permission for download/media notifications
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { }
+
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = RouteLibrary,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    composable<RouteLibrary> {
+                        LibraryScreen(
+                            viewModel = playerViewModel,
+                            onOpenPlayer = {
+                                navController.navigate(RoutePlayer) { launchSingleTop = true }
+                            },
+                            onOpenSpatialStudio = {
+                                navController.navigate(RouteSpatialStudio) { launchSingleTop = true }
+                            },
+                            onPickVisualVideo = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            onOpenLocalDocument = {
+                                openMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                            }
+                        )
+                    }
+
+                    composable<RoutePlayer> {
+                        PlayerScreen(
+                            viewModel = playerViewModel,
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenSubtitlePicker = {
+                                subtitlePickerLauncher.launch(arrayOf("text/*", "application/x-subrip", "*/*"))
+                            },
+                            onEnterPip = { enterPipIfSupported(playerViewModel) },
+                            onOpenAudioOutputPicker = { openSystemAudioOutputPanel() }
+                        )
+                    }
+
+                    composable<RouteSpatialStudio> {
+                        SpatialStudioFullScreen(
+                            viewModel = playerViewModel,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun enterPipIfSupported(viewModel: PlayerViewModel) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            val state = viewModel.uiState.value
+            val w = state.videoWidth.coerceAtLeast(16)
+            val h = state.videoHeight.coerceAtLeast(9)
+            val aspectRatio = Rational(w, h)
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(aspectRatio)
+                .build()
+            enterPictureInPictureMode(params)
+        } else {
+            viewModel.showToast("Picture-in-Picture requires Android 8+")
+        }
+    }
+
+    private fun openSystemAudioOutputPanel() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_VOLUME)
+        } else {
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+@UnstableApi
+@Composable
+private fun SpatialStudioFullScreen(
+    viewModel: PlayerViewModel,
+    onBack: () -> Unit
+) {
+    val spatialState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
+    val spectrum by viewModel.spectrumFlow.collectAsStateWithLifecycle()
+    val eqPresets by viewModel.eqPresetsFlow.collectAsStateWithLifecycle()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = ObsidianBlack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
+                Text(
+                    text = "3D Sound Image & 16-Band EQ",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+            }
+
+            SpatialAudioEqStudioContent(
+                audioState = spatialState,
+                spectrum = spectrum,
+                presets = eqPresets,
+                onApplyPreset = { viewModel.applyEqPreset(it) },
+                onBandChange = { idx, db -> viewModel.spatialAudioEngine.updateBand(idx, db) },
+                onEqEnabledChange = { viewModel.spatialAudioEngine.setEqEnabled(it) },
+                onDolbyAtmosToggle = { viewModel.spatialAudioEngine.setDolbyAtmosEnabled(it) },
+                onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
+                onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
+                onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
+                onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
+                onResetFlat = { viewModel.spatialAudioEngine.resetFlat() },
+                onSaveCustomPreset = { viewModel.saveCurrentAsCustomEqPreset(it) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}

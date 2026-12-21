@@ -1,0 +1,1457 @@
+package com.example.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
+import com.example.R
+import com.example.audio.AudioSpectrumSnapshot
+import com.example.audio.SpatialAudioState
+import com.example.data.model.AspectRatioMode
+import com.example.data.model.DownloadStatus
+import com.example.data.model.MediaType
+import com.example.data.model.PlayerPreferences
+import com.example.data.model.VisualEnhancerPreset
+import com.example.data.model.VisualizerTheme
+import com.example.ui.PlayerDrawerRoute
+import com.example.ui.PlayerUiState
+import com.example.ui.PlayerViewModel
+import com.example.ui.components.PlayerOverlayDrawerHost
+import com.example.ui.components.Visualizer3DStage
+import com.example.ui.formatTime
+import com.example.ui.theme.AtmosGold
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.SpatialCyan
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class GestureHudType {
+    NONE,
+    BRIGHTNESS,
+    VOLUME,
+    SEEK,
+    DOUBLE_TAP_BACK,
+    DOUBLE_TAP_FORWARD
+}
+
+@UnstableApi
+@Composable
+fun PlayerScreen(
+    viewModel: PlayerViewModel,
+    onNavigateBack: () -> Unit,
+    onOpenSubtitlePicker: () -> Unit,
+    onEnterPip: () -> Unit,
+    onOpenAudioOutputPicker: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferencesFlow.collectAsStateWithLifecycle()
+    val spectrum by viewModel.spectrumFlow.collectAsStateWithLifecycle()
+    val spatialState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
+    val queue by viewModel.libraryFlow.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarksFlow.collectAsStateWithLifecycle()
+    val eqPresets by viewModel.eqPresetsFlow.collectAsStateWithLifecycle()
+    val player by viewModel.playerFlow.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+
+    // Apply window brightness cleanly
+    LaunchedEffect(uiState.brightnessPercent) {
+        activity?.window?.let { win ->
+            val lp = win.attributes
+            lp.screenBrightness = (uiState.brightnessPercent / 100f).coerceIn(0.02f, 1.0f)
+            win.attributes = lp
+        }
+    }
+
+    // Keep screen awake during video playback
+    DisposableEffect(uiState.isPlaying, uiState.isAudioOnlyMode) {
+        if (uiState.isPlaying && !uiState.isAudioOnlyMode) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Auto-hide HUD controls during video playback
+    LaunchedEffect(uiState.isControlsVisible, uiState.isPlaying, uiState.activeDrawer, uiState.isAudioOnlyMode) {
+        if (uiState.isControlsVisible && uiState.isPlaying && uiState.activeDrawer == PlayerDrawerRoute.NONE && !uiState.isAudioOnlyMode) {
+            delay(4500L)
+            viewModel.setControlsVisible(false)
+        }
+    }
+
+    // Transient HUD status message
+    LaunchedEffect(uiState.statusMessage) {
+        if (uiState.statusMessage != null) {
+            delay(2500L)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    BackHandler {
+        when {
+            uiState.activeDrawer != PlayerDrawerRoute.NONE -> viewModel.closeDrawer()
+            uiState.isControlsLocked -> viewModel.setControlsLocked(false)
+            else -> {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                onNavigateBack()
+            }
+        }
+    }
+
+    var activeHud by remember { mutableStateOf(GestureHudType.NONE) }
+    var seekPreviewMs by remember { mutableLongStateOf(0L) }
+    var hudText by remember { mutableStateOf("") }
+
+    LaunchedEffect(activeHud) {
+        if (activeHud == GestureHudType.DOUBLE_TAP_BACK || activeHud == GestureHudType.DOUBLE_TAP_FORWARD) {
+            delay(750L)
+            activeHud = GestureHudType.NONE
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        val isLandscape = maxWidth > maxHeight
+
+        if (uiState.isAudioOnlyMode) {
+            AudioTurntableVisualizerView(
+                uiState = uiState,
+                activeTheme = preferences.activeVisualizerTheme,
+                spectrum = spectrum,
+                spatialState = spatialState,
+                onBack = {
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    onNavigateBack()
+                },
+                onBackToVideo = { viewModel.setAudioOnlyMode(false) },
+                onOpenTimer = { viewModel.openDrawer(PlayerDrawerRoute.TIMER) },
+                onOpenQueue = { viewModel.openDrawer(PlayerDrawerRoute.QUEUE) },
+                onOpenEq = { viewModel.openDrawer(PlayerDrawerRoute.EQUALIZER_3D) },
+                onSelectVisualizerTheme = { viewModel.setVisualizerTheme(it) },
+                onToggleDownload = {
+                    uiState.currentMedia?.let { media ->
+                        if (media.downloadStatus == DownloadStatus.COMPLETED) {
+                            viewModel.removeOfflineDownload(media)
+                        } else {
+                            viewModel.startOfflineDownload(media)
+                        }
+                    }
+                },
+                onSeekTo = { viewModel.seekTo(it) },
+                onToggleMute = { viewModel.toggleMute() },
+                onPrevious = { viewModel.previousTrack() },
+                onTogglePlayPause = { viewModel.togglePlayPause() },
+                onNext = { viewModel.nextTrack() },
+                onOpenSpeed = { viewModel.openDrawer(PlayerDrawerRoute.SPEED) }
+            )
+        } else {
+            // VIDEO SURFACE + COLOR GRADING + GESTURE ARENA
+            VideoPlaybackSurfaceLayer(
+                player = player,
+                uiState = uiState,
+                visualPreset = preferences.activeVisualPreset,
+                longPressVibration = preferences.longPressVibration,
+                onSingleTap = {
+                    if (uiState.activeDrawer != PlayerDrawerRoute.NONE) {
+                        viewModel.closeDrawer()
+                    } else {
+                        viewModel.setControlsVisible(!uiState.isControlsVisible)
+                    }
+                },
+                onDoubleTapLeft = {
+                    if (!uiState.isControlsLocked) {
+                        viewModel.seekBy(-10_000L)
+                        activeHud = GestureHudType.DOUBLE_TAP_BACK
+                        hudText = "-10s"
+                    }
+                },
+                onDoubleTapRight = {
+                    if (!uiState.isControlsLocked) {
+                        viewModel.seekBy(10_000L)
+                        activeHud = GestureHudType.DOUBLE_TAP_FORWARD
+                        hudText = "+10s"
+                    }
+                },
+                onDoubleTapCenter = {
+                    if (!uiState.isControlsLocked) viewModel.togglePlayPause()
+                },
+                onLongPressStart = {
+                    if (!uiState.isControlsLocked && preferences.longPressSpeedUp) {
+                        if (preferences.longPressVibration) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        viewModel.startLongPressBoost()
+                    }
+                },
+                onLongPressEnd = { viewModel.endLongPressBoost() },
+                onBrightnessDrag = { deltaPct ->
+                    if (!uiState.isControlsLocked) {
+                        val next = (uiState.brightnessPercent + deltaPct).coerceIn(1, 100)
+                        viewModel.setBrightnessPercent(next)
+                        activeHud = GestureHudType.BRIGHTNESS
+                        hudText = "$next%"
+                    }
+                },
+                onVolumeDrag = { deltaPct ->
+                    if (!uiState.isControlsLocked) {
+                        val next = (uiState.volumeBoostPercent + deltaPct).coerceIn(0, 250)
+                        viewModel.setVolumeBoostPercent(next)
+                        activeHud = GestureHudType.VOLUME
+                        hudText = "$next%"
+                    }
+                },
+                onHorizontalSeekStart = {
+                    if (!uiState.isControlsLocked) {
+                        seekPreviewMs = uiState.currentPositionMs
+                        activeHud = GestureHudType.SEEK
+                    }
+                },
+                onHorizontalSeekDelta = { deltaMs ->
+                    if (!uiState.isControlsLocked) {
+                        seekPreviewMs = (seekPreviewMs + deltaMs).coerceIn(0L, uiState.durationMs.coerceAtLeast(1L))
+                        hudText = formatTime(seekPreviewMs)
+                    }
+                },
+                onHorizontalSeekEnd = {
+                    if (!uiState.isControlsLocked && activeHud == GestureHudType.SEEK) {
+                        viewModel.seekTo(seekPreviewMs)
+                    }
+                    activeHud = GestureHudType.NONE
+                },
+                onVerticalDragEnd = { activeHud = GestureHudType.NONE }
+            )
+
+            // HUD CONTROLS OVERLAY
+            VideoControlsOverlay(
+                uiState = uiState,
+                preferences = preferences,
+                onBack = {
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    onNavigateBack()
+                },
+                onCast = onOpenAudioOutputPicker,
+                onOpenVisualEnhancer = { viewModel.openDrawer(PlayerDrawerRoute.VISUAL_ENHANCER) },
+                onOpenSubtitles = { viewModel.openDrawer(PlayerDrawerRoute.SUBTITLE) },
+                onOpenQueue = { viewModel.openDrawer(PlayerDrawerRoute.QUEUE) },
+                onOpenMore = { viewModel.openDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
+                onToggleRotation = {
+                    activity?.let { act ->
+                        act.requestedOrientation = if (isLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                    }
+                },
+                onToggleMute = { viewModel.toggleMute() },
+                onSwitchToAudioMode = { viewModel.setAudioOnlyMode(true) },
+                onOpenSpeed = { viewModel.openDrawer(PlayerDrawerRoute.SPEED) },
+                onOpenTools = { viewModel.openDrawer(PlayerDrawerRoute.TOOLS_BRIGHTNESS_VOLUME) },
+                onOpenEq = { viewModel.openDrawer(PlayerDrawerRoute.EQUALIZER_3D) },
+                onCaptureFrame = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+                        val bmp = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        try {
+                            PixelCopy.request(
+                                activity.window,
+                                bmp,
+                                { result ->
+                                    if (result == PixelCopy.SUCCESS) {
+                                        viewModel.saveVideoFrameBitmap(bmp)
+                                    } else {
+                                        viewModel.showToast("Frame capture unavailable")
+                                    }
+                                },
+                                Handler(Looper.getMainLooper())
+                            )
+                        } catch (_: Exception) {
+                            viewModel.showToast("Frame capture unavailable")
+                        }
+                    } else {
+                        viewModel.showToast("Frame capture requires Android 8+")
+                    }
+                },
+                onSeekTo = { viewModel.seekTo(it) },
+                onToggleLock = { viewModel.setControlsLocked(!uiState.isControlsLocked) },
+                onSeekBy = { viewModel.seekBy(it) },
+                onPrevious = { viewModel.previousTrack() },
+                onTogglePlayPause = { viewModel.togglePlayPause() },
+                onNext = { viewModel.nextTrack() },
+                onAspectRatioClick = {
+                    if (preferences.tapRatioDirectSwitch) viewModel.cycleAspectRatio()
+                    else viewModel.openDrawer(PlayerDrawerRoute.RATIO)
+                },
+                onAspectRatioLongClick = { viewModel.openDrawer(PlayerDrawerRoute.RATIO) }
+            )
+        }
+
+        // Gesture / Long-press / Buffering HUD Pills
+        CenterGestureHudLayer(
+            activeHud = activeHud,
+            hudText = hudText,
+            isBuffering = uiState.isBuffering,
+            isLongPressBoosting = uiState.isLongPressBoosting,
+            boostSpeed = uiState.playbackSpeed,
+            statusMessage = uiState.statusMessage,
+            modifier = Modifier.align(Alignment.Center)
+        )
+
+        // Side Panel (Landscape) or Bottom Sheet Panel (Portrait) for all drawers
+        if (isLandscape) {
+            AnimatedVisibility(
+                visible = uiState.activeDrawer != PlayerDrawerRoute.NONE,
+                enter = slideInHorizontally { it } + fadeIn(),
+                exit = slideOutHorizontally { it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(370.dp)
+            ) {
+                PlayerOverlayDrawerHost(
+                    route = uiState.activeDrawer,
+                    uiState = uiState,
+                    preferences = preferences,
+                    queue = queue,
+                    bookmarks = bookmarks,
+                    spatialAudioState = spatialState,
+                    spectrum = spectrum,
+                    eqPresets = eqPresets,
+                    onClose = { viewModel.closeDrawer() },
+                    onNavigateDrawer = { viewModel.openDrawer(it) },
+                    onPlayMedia = { viewModel.playMedia(it) },
+                    onMoveQueueItem = { f, t -> viewModel.moveQueueItem(f, t) },
+                    onRemoveFromQueue = { viewModel.removeMediaFromLibrary(it) },
+                    onRepeatModeChange = { viewModel.setRepeatMode(it) },
+                    onSelectAudioTrack = { viewModel.selectAudioTrack(it) },
+                    onSelectSubtitleTrack = { viewModel.selectSubtitleTrack(it) },
+                    onToggleSubtitles = { viewModel.setSubtitlesEnabled(it) },
+                    onOpenSubtitleFile = onOpenSubtitlePicker,
+                    onToggleBackgroundAudio = { viewModel.setAudioOnlyMode(!uiState.isAudioOnlyMode) },
+                    onEnterPip = onEnterPip,
+                    onOpenAudioOutputPicker = onOpenAudioOutputPicker,
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onAddBookmark = { viewModel.addBookmarkAtCurrentPosition() },
+                    onSeekTo = { viewModel.seekTo(it) },
+                    onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                    onSetAbA = { viewModel.setAbPointA() },
+                    onSetAbB = { viewModel.setAbPointB() },
+                    onClearAb = { viewModel.clearAbRepeat() },
+                    onStartSleepTimer = { viewModel.startSleepTimer(it) },
+                    onSpeedChange = { viewModel.setSpeed(it) },
+                    onUpdatePrefs = { viewModel.updatePreferences(it) },
+                    onAspectRatioChange = { viewModel.setAspectRatio(it) },
+                    onVisualPresetChange = { viewModel.setVisualEnhancerPreset(it) },
+                    onCustomColorTuning = { c, s, b -> viewModel.setCustomColorTuning(c, s, b) },
+                    onBrightnessChange = { viewModel.setBrightnessPercent(it) },
+                    onVolumeBoostChange = { viewModel.setVolumeBoostPercent(it) },
+                    onShareCurrent = {
+                        uiState.currentMedia?.let { media ->
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, media.title)
+                                putExtra(Intent.EXTRA_TEXT, "${media.title}\n${media.uri}")
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Media"))
+                        }
+                    },
+                    onApplyEqPreset = { viewModel.applyEqPreset(it) },
+                    onEqBandChange = { idx, db -> viewModel.spatialAudioEngine.updateBand(idx, db) },
+                    onEqEnabledChange = { viewModel.spatialAudioEngine.setEqEnabled(it) },
+                    onDolbyAtmosToggle = { viewModel.spatialAudioEngine.setDolbyAtmosEnabled(it) },
+                    onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
+                    onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
+                    onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
+                    onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
+                    onResetEqFlat = { viewModel.spatialAudioEngine.resetFlat() },
+                    onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) }
+                )
+            }
+        } else {
+            AnimatedVisibility(
+                visible = uiState.activeDrawer != PlayerDrawerRoute.NONE,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.64f)
+                    .navigationBarsPadding()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    color = Color(0xF00B1016),
+                    border = BorderStroke(1.dp, GlassBorder)
+                ) {
+                    PlayerOverlayDrawerHost(
+                        route = uiState.activeDrawer,
+                        uiState = uiState,
+                        preferences = preferences,
+                        queue = queue,
+                        bookmarks = bookmarks,
+                        spatialAudioState = spatialState,
+                        spectrum = spectrum,
+                        eqPresets = eqPresets,
+                        onClose = { viewModel.closeDrawer() },
+                        onNavigateDrawer = { viewModel.openDrawer(it) },
+                        onPlayMedia = { viewModel.playMedia(it) },
+                        onMoveQueueItem = { f, t -> viewModel.moveQueueItem(f, t) },
+                        onRemoveFromQueue = { viewModel.removeMediaFromLibrary(it) },
+                        onRepeatModeChange = { viewModel.setRepeatMode(it) },
+                        onSelectAudioTrack = { viewModel.selectAudioTrack(it) },
+                        onSelectSubtitleTrack = { viewModel.selectSubtitleTrack(it) },
+                        onToggleSubtitles = { viewModel.setSubtitlesEnabled(it) },
+                        onOpenSubtitleFile = onOpenSubtitlePicker,
+                        onToggleBackgroundAudio = { viewModel.setAudioOnlyMode(!uiState.isAudioOnlyMode) },
+                        onEnterPip = onEnterPip,
+                        onOpenAudioOutputPicker = onOpenAudioOutputPicker,
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                        onAddBookmark = { viewModel.addBookmarkAtCurrentPosition() },
+                        onSeekTo = { viewModel.seekTo(it) },
+                        onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                        onSetAbA = { viewModel.setAbPointA() },
+                        onSetAbB = { viewModel.setAbPointB() },
+                        onClearAb = { viewModel.clearAbRepeat() },
+                        onStartSleepTimer = { viewModel.startSleepTimer(it) },
+                        onSpeedChange = { viewModel.setSpeed(it) },
+                        onUpdatePrefs = { viewModel.updatePreferences(it) },
+                        onAspectRatioChange = { viewModel.setAspectRatio(it) },
+                        onVisualPresetChange = { viewModel.setVisualEnhancerPreset(it) },
+                        onCustomColorTuning = { c, s, b -> viewModel.setCustomColorTuning(c, s, b) },
+                        onBrightnessChange = { viewModel.setBrightnessPercent(it) },
+                        onVolumeBoostChange = { viewModel.setVolumeBoostPercent(it) },
+                        onShareCurrent = {
+                            uiState.currentMedia?.let { media ->
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, media.title)
+                                    putExtra(Intent.EXTRA_TEXT, "${media.title}\n${media.uri}")
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Media"))
+                            }
+                        },
+                        onApplyEqPreset = { viewModel.applyEqPreset(it) },
+                        onEqBandChange = { idx, db -> viewModel.spatialAudioEngine.updateBand(idx, db) },
+                        onEqEnabledChange = { viewModel.spatialAudioEngine.setEqEnabled(it) },
+                        onDolbyAtmosToggle = { viewModel.spatialAudioEngine.setDolbyAtmosEnabled(it) },
+                        onBassBoostChange = { viewModel.spatialAudioEngine.setBassBoost(it) },
+                        onVirtualizerChange = { viewModel.spatialAudioEngine.setVirtualizer3D(it) },
+                        onSpatialCoordinatesChange = { az, el, w -> viewModel.spatialAudioEngine.setSpatialCoordinates(az, el, w) },
+                        onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
+                        onResetEqFlat = { viewModel.spatialAudioEngine.resetFlat() },
+                        onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@UnstableApi
+@Composable
+private fun VideoPlaybackSurfaceLayer(
+    player: Player?,
+    uiState: PlayerUiState,
+    visualPreset: VisualEnhancerPreset,
+    longPressVibration: Boolean,
+    onSingleTap: () -> Unit,
+    onDoubleTapLeft: () -> Unit,
+    onDoubleTapRight: () -> Unit,
+    onDoubleTapCenter: () -> Unit,
+    onLongPressStart: () -> Unit,
+    onLongPressEnd: () -> Unit,
+    onBrightnessDrag: (Int) -> Unit,
+    onVolumeDrag: (Int) -> Unit,
+    onHorizontalSeekStart: () -> Unit,
+    onHorizontalSeekDelta: (Long) -> Unit,
+    onHorizontalSeekEnd: () -> Unit,
+    onVerticalDragEnd: () -> Unit
+) {
+    val videoRatio = if (uiState.videoWidth > 0 && uiState.videoHeight > 0) {
+        uiState.videoWidth.toFloat() / uiState.videoHeight.toFloat()
+    } else 16f / 9f
+
+    val colorMatrix = remember(
+        uiState.customContrast,
+        uiState.customSaturation,
+        uiState.customBrightnessShift,
+        visualPreset
+    ) {
+        ColorMatrix().apply {
+            setSaturation(uiState.customSaturation)
+            val c = uiState.customContrast
+            val b = uiState.customBrightnessShift + (1f - c) * 128f
+            val rShift = visualPreset.warmth * 0.7f
+            val bShift = visualPreset.tintCyan * 0.7f
+            postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, b + rShift,
+                        0f, c, 0f, 0f, b,
+                        0f, 0f, c, 0f, b + bShift,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+    }
+
+    var dragAccumulatorX by remember { mutableFloatStateOf(0f) }
+    var dragAccumulatorY by remember { mutableFloatStateOf(0f) }
+    var isHorizontalDrag by remember { mutableStateOf<Boolean?>(null) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(uiState.isControlsLocked, longPressVibration) {
+                detectTapGestures(
+                    onTap = { onSingleTap() },
+                    onDoubleTap = { offset ->
+                        val third = size.width / 3f
+                        when {
+                            offset.x < third -> onDoubleTapLeft()
+                            offset.x > third * 2f -> onDoubleTapRight()
+                            else -> onDoubleTapCenter()
+                        }
+                    },
+                    onLongPress = { onLongPressStart() },
+                    onPress = {
+                        tryAwaitRelease()
+                        onLongPressEnd()
+                    }
+                )
+            }
+            .pointerInput(uiState.isControlsLocked) {
+                detectDragGestures(
+                    onDragStart = {
+                        dragAccumulatorX = 0f
+                        dragAccumulatorY = 0f
+                        isHorizontalDrag = null
+                    },
+                    onDragEnd = {
+                        if (isHorizontalDrag == true) onHorizontalSeekEnd()
+                        else onVerticalDragEnd()
+                        isHorizontalDrag = null
+                    },
+                    onDragCancel = {
+                        if (isHorizontalDrag == true) onHorizontalSeekEnd()
+                        else onVerticalDragEnd()
+                        isHorizontalDrag = null
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        if (isHorizontalDrag == null) {
+                            if (abs(dragAmount.x) > abs(dragAmount.y) + 2f) {
+                                isHorizontalDrag = true
+                                onHorizontalSeekStart()
+                            } else if (abs(dragAmount.y) > abs(dragAmount.x) + 2f) {
+                                isHorizontalDrag = false
+                            }
+                        }
+                        if (isHorizontalDrag == true) {
+                            val deltaMs = (dragAmount.x * 160f).toLong()
+                            onHorizontalSeekDelta(deltaMs)
+                        } else if (isHorizontalDrag == false) {
+                            dragAccumulatorY += -dragAmount.y
+                            val stepThreshold = size.height / 75f
+                            if (abs(dragAccumulatorY) >= stepThreshold) {
+                                val steps = (dragAccumulatorY / stepThreshold).toInt()
+                                dragAccumulatorY -= steps * stepThreshold
+                                if (change.position.x < size.width / 2f) {
+                                    onBrightnessDrag(steps)
+                                } else {
+                                    onVolumeDrag(steps * 2)
+                                }
+                            }
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val surfaceModifier = when (uiState.activeAspectRatio) {
+            AspectRatioMode.FIT, AspectRatioMode.ORIGINAL -> Modifier.aspectRatio(videoRatio)
+            AspectRatioMode.FILL, AspectRatioMode.STRETCH -> Modifier.fillMaxSize()
+            else -> Modifier.aspectRatio(uiState.activeAspectRatio.ratioValue ?: videoRatio)
+        }.graphicsLayer {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                renderEffect = android.graphics.RenderEffect
+                    .createColorFilterEffect(ColorMatrixColorFilter(colorMatrix))
+                    .asComposeRenderEffect()
+            }
+        }
+
+        if (player != null) {
+            PlayerSurface(
+                player = player,
+                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                modifier = surfaceModifier
+            )
+        }
+
+        // Subtle fallback color tint layer on API < 31 for Visual Enhancer
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && visualPreset != VisualEnhancerPreset.ORIGINAL) {
+            val tint = when (visualPreset) {
+                VisualEnhancerPreset.ARCTIC_BLUE -> Color(0x1E00B4DB)
+                VisualEnhancerPreset.WARM_GLOW -> Color(0x20FF9800)
+                VisualEnhancerPreset.CINEMATIC -> Color(0x1A8D6E63)
+                VisualEnhancerPreset.DOLBY_VISION_3D -> Color(0x1800D07E)
+                else -> Color(0x12FFFFFF)
+            }
+            Box(modifier = Modifier.fillMaxSize().background(tint))
+        }
+    }
+}
+
+@Composable
+private fun VideoControlsOverlay(
+    uiState: PlayerUiState,
+    preferences: PlayerPreferences,
+    onBack: () -> Unit,
+    onCast: () -> Unit,
+    onOpenVisualEnhancer: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenMore: () -> Unit,
+    onToggleRotation: () -> Unit,
+    onToggleMute: () -> Unit,
+    onSwitchToAudioMode: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenEq: () -> Unit,
+    onCaptureFrame: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleLock: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onAspectRatioClick: () -> Unit,
+    onAspectRatioLongClick: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = uiState.isControlsVisible,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        if (uiState.isControlsLocked) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(20.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xB310151C),
+                    border = BorderStroke(1.dp, EmeraldPrimary),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleLock)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = stringResource(R.string.cd_unlock_controls),
+                            tint = EmeraldPrimary
+                        )
+                    }
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xB3000000),
+                                Color.Transparent,
+                                Color.Transparent,
+                                Color(0xCC000000)
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                // TOP BAR + QUICK FLOATING PILLS
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("player_back_button")) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back),
+                                tint = TextPrimary
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = uiState.currentMedia?.title ?: "Aura3D Player",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (uiState.currentMedia?.is4K == true || uiState.videoHeight >= 2160) {
+                                    MiniBadge("4K UHD", SpatialCyan)
+                                }
+                                if (uiState.currentMedia?.isDolbyAtmos == true) {
+                                    MiniBadge("DOLBY ATMOS", EmeraldPrimary)
+                                }
+                                if (uiState.abRepeatStartMs != null) {
+                                    MiniBadge(
+                                        if (uiState.abRepeatEndMs != null) "A-B LOOP" else "A SET",
+                                        AtmosGold
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(onClick = onCast) {
+                            Icon(Icons.Rounded.Cast, contentDescription = stringResource(R.string.cd_cast), tint = TextPrimary)
+                        }
+                        IconButton(onClick = onOpenVisualEnhancer) {
+                            Icon(
+                                Icons.Rounded.HighQuality,
+                                contentDescription = stringResource(R.string.cd_visual_enhancer),
+                                tint = if (preferences.activeVisualPreset != VisualEnhancerPreset.ORIGINAL) EmeraldPrimary else TextPrimary
+                            )
+                        }
+                        IconButton(onClick = onOpenSubtitles) {
+                            Icon(Icons.Rounded.ClosedCaption, contentDescription = stringResource(R.string.cd_subtitles), tint = TextPrimary)
+                        }
+                        IconButton(onClick = onOpenQueue) {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = stringResource(R.string.cd_queue), tint = TextPrimary)
+                        }
+                        IconButton(onClick = onOpenMore, modifier = Modifier.testTag("player_more_button")) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.cd_more_options), tint = TextPrimary)
+                        }
+                    }
+
+                    // Quick Floating Pills row (Rotate, Mute, Headphones/3D Audio, Speed, EQ, Tools >)
+                    Row(
+                        modifier = Modifier
+                            .padding(start = 8.dp, top = 4.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        QuickCircleIconPill(Icons.Rounded.ScreenRotation, "Rotate", onClick = onToggleRotation)
+                        QuickCircleIconPill(
+                            if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            "Mute",
+                            highlighted = uiState.isMuted,
+                            onClick = onToggleMute
+                        )
+                        QuickCircleIconPill(
+                            Icons.Rounded.Headphones,
+                            stringResource(R.string.cd_audio_mode),
+                            onClick = onSwitchToAudioMode
+                        )
+                        QuickCircleIconPill(
+                            Icons.Rounded.Equalizer,
+                            "3D Sound & 16-Band EQ",
+                            highlighted = true,
+                            onClick = onOpenEq
+                        )
+                        QuickCircleTextPill(
+                            text = "${if (uiState.playbackSpeed % 1f == 0f) uiState.playbackSpeed.toInt() else uiState.playbackSpeed}X",
+                            onClick = onOpenSpeed
+                        )
+                        QuickCircleIconPill(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            "Display & Boost Tools",
+                            onClick = onOpenTools
+                        )
+                    }
+                }
+
+                // Right-edge Screenshot capture pill
+                if (preferences.showScreenshotButton) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0x8810151C),
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onCaptureFrame)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = stringResource(R.string.cd_screenshot),
+                                tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // BOTTOM SCRUBBER & TRANSPORT BAR
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = formatTime(uiState.currentPositionMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary
+                        )
+                        Slider(
+                            value = uiState.currentPositionMs.toFloat().coerceAtLeast(0f),
+                            onValueChange = { onSeekTo(it.toLong()) },
+                            valueRange = 0f..uiState.durationMs.coerceAtLeast(1L).toFloat(),
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = EmeraldPrimary,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            )
+                        )
+                        Text(
+                            text = formatTime(uiState.durationMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(onClick = onToggleLock) {
+                            Icon(Icons.Rounded.LockOpen, contentDescription = stringResource(R.string.cd_lock_controls), tint = TextPrimary)
+                        }
+                        IconButton(onClick = { onSeekBy(-10_000L) }) {
+                            Icon(Icons.Rounded.Replay10, contentDescription = stringResource(R.string.cd_seek_back), tint = TextPrimary)
+                        }
+                        IconButton(onClick = onPrevious) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.cd_previous_track), tint = TextPrimary)
+                        }
+
+                        // Large Circular Play/Pause matching screenshot
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            border = BorderStroke(2.dp, Color.White),
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onTogglePlayPause)
+                                .testTag("player_play_pause_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(R.string.cd_play_pause),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = onNext) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.cd_next_track), tint = TextPrimary)
+                        }
+                        IconButton(onClick = { onSeekBy(10_000L) }) {
+                            Icon(Icons.Rounded.Forward10, contentDescription = stringResource(R.string.cd_seek_forward), tint = TextPrimary)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onOpenSpeed)
+                                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                            ) {
+                                Text("Speed", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickableWrapper(
+                                        onClick = onAspectRatioClick,
+                                        onLongClick = onAspectRatioLongClick
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fullscreen,
+                                    contentDescription = stringResource(R.string.cd_aspect_ratio),
+                                    tint = TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioTurntableVisualizerView(
+    uiState: PlayerUiState,
+    activeTheme: VisualizerTheme,
+    spectrum: AudioSpectrumSnapshot,
+    spatialState: SpatialAudioState,
+    onBack: () -> Unit,
+    onBackToVideo: () -> Unit,
+    onOpenTimer: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenEq: () -> Unit,
+    onSelectVisualizerTheme: (VisualizerTheme) -> Unit,
+    onToggleDownload: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleMute: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onOpenSpeed: () -> Unit
+) {
+    val media = uiState.currentMedia
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(ObsidianBlack, Color(0xFF07110E), ObsidianBlack)
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Top bar matching audio turntable screenshot
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("audio_mode_back_button")) {
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.cd_back), tint = TextPrimary)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = media?.title ?: "Aura3D Spatial Audio",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${spatialState.activePresetName} • ${if (spatialState.dolbyAtmosEnabled) "Dolby Atmos 3D" else "Stereo"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SpatialCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onOpenTimer) {
+                Icon(
+                    Icons.Rounded.Timer,
+                    contentDescription = "Sleep Timer",
+                    tint = if (uiState.sleepTimerRemainingSec != null) EmeraldPrimary else TextPrimary
+                )
+            }
+            IconButton(onClick = onOpenQueue) {
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = stringResource(R.string.cd_queue), tint = TextPrimary)
+            }
+        }
+
+        // Custom Visualizer Theme Selector Pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VisualizerTheme.entries.forEach { theme ->
+                val selected = theme == activeTheme
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectVisualizerTheme(theme) },
+                    label = { Text(theme.label) },
+                    modifier = Modifier.testTag("visualizer_theme_${theme.name}"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = EmeraldPrimary,
+                        selectedLabelColor = ObsidianBlack,
+                        containerColor = ObsidianElevated,
+                        labelColor = TextSecondary
+                    )
+                )
+            }
+        }
+
+        // Main 3D Visualizer / Vinyl Turntable Stage
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Visualizer3DStage(
+                theme = activeTheme,
+                spectrum = spectrum,
+                isPlaying = uiState.isPlaying,
+                azimuthDeg = spatialState.spatialAzimuthDeg,
+                elevationDeg = spatialState.spatialElevationDeg,
+                spatialWidth = spatialState.spatialWidth,
+                dolbyAtmosEnabled = spatialState.dolbyAtmosEnabled,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Text(
+            text = "Enjoy uninterrupted 3D spatial audio while switching apps or when your screen is locked.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+        )
+
+        // Action pills inspired by screenshot ("3D Sound & 16-Band EQ" + "Back to Video" / "Save Offline")
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(vertical = 8.dp)
+        ) {
+            Button(
+                onClick = onOpenEq,
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBlack),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("open_3d_eq_button")
+            ) {
+                Icon(Icons.Rounded.SurroundSound, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("3D Sound & EQ")
+            }
+
+            if (media?.mediaType == MediaType.VIDEO) {
+                OutlinedButton(
+                    onClick = onBackToVideo,
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.dp, EmeraldPrimary),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldPrimary),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("back_to_video_button")
+                ) {
+                    Text("Back to Video")
+                }
+            } else if (media != null) {
+                val isDownloaded = media.downloadStatus == DownloadStatus.COMPLETED
+                OutlinedButton(
+                    onClick = onToggleDownload,
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.dp, if (isDownloaded) SpatialCyan else EmeraldPrimary),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (isDownloaded) SpatialCyan else EmeraldPrimary
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isDownloaded) "Offline Ready" else "Save Offline")
+                }
+            }
+        }
+
+        // Bottom Scrubber & Transport Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(formatTime(uiState.currentPositionMs), style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+            Slider(
+                value = uiState.currentPositionMs.toFloat().coerceAtLeast(0f),
+                onValueChange = { onSeekTo(it.toLong()) },
+                valueRange = 0f..uiState.durationMs.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = EmeraldPrimary,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                )
+            )
+            Text(formatTime(uiState.durationMs), style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(onClick = onToggleMute) {
+                Icon(
+                    if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = "Mute",
+                    tint = TextPrimary
+                )
+            }
+            IconButton(onClick = onPrevious) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.cd_previous_track), tint = TextPrimary)
+            }
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                border = BorderStroke(2.dp, Color.White),
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onTogglePlayPause)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.cd_play_pause),
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onNext) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.cd_next_track), tint = TextPrimary)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenSpeed)
+                    .padding(horizontal = 10.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "${String.format("%.1f", uiState.playbackSpeed)}X",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenterGestureHudLayer(
+    activeHud: GestureHudType,
+    hudText: String,
+    isBuffering: Boolean,
+    isLongPressBoosting: Boolean,
+    boostSpeed: Float,
+    statusMessage: String?,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (isLongPressBoosting) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xCC0A1118),
+                border = BorderStroke(1.dp, EmeraldPrimary)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.FastForward, contentDescription = null, tint = EmeraldBright)
+                    Text(
+                        text = "${boostSpeed.toInt()}x Speed Boost",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = EmeraldBright
+                    )
+                }
+            }
+        }
+
+        if (activeHud != GestureHudType.NONE) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xCC0B1016),
+                border = BorderStroke(1.dp, GlassBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val icon = when (activeHud) {
+                        GestureHudType.BRIGHTNESS -> Icons.Rounded.BrightnessHigh
+                        GestureHudType.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
+                        GestureHudType.DOUBLE_TAP_BACK -> Icons.Rounded.Replay10
+                        GestureHudType.DOUBLE_TAP_FORWARD -> Icons.Rounded.Forward10
+                        else -> Icons.Rounded.FastForward
+                    }
+                    Icon(icon, contentDescription = null, tint = EmeraldBright)
+                    Text(
+                        text = hudText,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary
+                    )
+                }
+            }
+        }
+
+        if (isBuffering) {
+            CircularProgressIndicator(
+                color = EmeraldPrimary,
+                modifier = Modifier.size(44.dp),
+                strokeWidth = 3.dp
+            )
+        }
+
+        if (statusMessage != null) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xDD101820),
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f))
+            ) {
+                Text(
+                    text = statusMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickCircleIconPill(
+    icon: ImageVector,
+    description: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (highlighted) EmeraldPrimary.copy(alpha = 0.24f) else Color(0x8810151C),
+        border = BorderStroke(1.dp, if (highlighted) EmeraldPrimary else GlassBorder),
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = if (highlighted) EmeraldBright else TextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickCircleTextPill(text: String, onClick: () -> Unit) {
+    Surface(
+        shape = CircleShape,
+        color = Color(0x8810151C),
+        border = BorderStroke(1.dp, GlassBorder),
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniBadge(text: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.20f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.55f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+private fun Modifier.combinedClickableWrapper(
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+): Modifier = this.pointerInput(Unit) {
+    detectTapGestures(
+        onTap = { onClick() },
+        onLongPress = { onLongClick() }
+    )
+}

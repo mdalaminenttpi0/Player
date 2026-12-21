@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Aura3D</string>
+    <string name="download_channel_name">Offline Media Downloads</string>
+    <string name="library_title">Aura3D Cinema</string>
+    <string name="library_subtitle">4K Spatial Video &amp; Dolby Atmos Audio</string>
+    <string name="action_pick_video">Pick Video</string>
+    <string name="action_open_file">Open Media</string>
+    <string name="action_add_stream">Cloud URL</string>
+    <string name="action_spatial_studio">3D Sound &amp; EQ</string>
+    <string name="empty_library_title">No media in this view</string>
+    <string name="empty_library_tip">Pick a local 4K video, audio track, or add a cloud stream URL to begin.</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_seek_back">Rewind 10 seconds</string>
+    <string name="cd_seek_forward">Forward 10 seconds</string>
+    <string name="cd_previous_track">Previous track</string>
+    <string name="cd_next_track">Next track</string>
+    <string name="cd_lock_controls">Lock player controls</string>
+    <string name="cd_unlock_controls">Unlock player controls</string>
+    <string name="cd_more_options">More playback options</string>
+    <string name="cd_queue">Playback queue</string>
+    <string name="cd_subtitles">Subtitles</string>
+    <string name="cd_visual_enhancer">Visual enhancer</string>
+    <string name="cd_aspect_ratio">Aspect ratio</string>
+    <string name="cd_screenshot">Capture frame</string>
+    <string name="cd_audio_mode">Switch to 3D audio turntable mode</string>
+    <string name="cd_cast">Audio output and cast</string>
+</resources>

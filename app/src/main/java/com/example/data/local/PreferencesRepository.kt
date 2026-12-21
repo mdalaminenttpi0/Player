@@ -1,0 +1,118 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AspectRatioMode
+import com.example.data.model.DecoderMode
+import com.example.data.model.PlayerPreferences
+import com.example.data.model.VisualEnhancerPreset
+import com.example.data.model.VisualizerTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "aura3d_prefs")
+
+class PreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val REMEMBER_SPEED = booleanPreferencesKey("remember_speed")
+        val DEFAULT_SPEED = floatPreferencesKey("default_speed")
+        val LONG_PRESS_SPEED_UP = booleanPreferencesKey("long_press_speed_up")
+        val LONG_PRESS_MULTIPLIER = floatPreferencesKey("long_press_multiplier")
+        val LONG_PRESS_VIBRATION = booleanPreferencesKey("long_press_vibration")
+        val REMEMBER_RATIO = booleanPreferencesKey("remember_ratio")
+        val DEFAULT_RATIO = stringPreferencesKey("default_ratio")
+        val TAP_RATIO_DIRECT = booleanPreferencesKey("tap_ratio_direct")
+        val VISUAL_APPLY_ALL = booleanPreferencesKey("visual_apply_all")
+        val ACTIVE_VISUAL_PRESET = stringPreferencesKey("active_visual_preset")
+        val ACTIVE_VISUALIZER_THEME = stringPreferencesKey("active_visualizer_theme")
+        val ACTIVE_EQ_PRESET_ID = stringPreferencesKey("active_eq_preset_id")
+        val SPATIAL_AUDIO_ENABLED = booleanPreferencesKey("spatial_audio_enabled")
+        val DOLBY_ATMOS_ENABLED = booleanPreferencesKey("dolby_atmos_enabled")
+        val DECODER_MODE = stringPreferencesKey("decoder_mode")
+        val SHOW_SCREENSHOT_BTN = booleanPreferencesKey("show_screenshot_btn")
+    }
+
+    val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data.map { prefs ->
+        PlayerPreferences(
+            rememberSpeed = prefs[Keys.REMEMBER_SPEED] ?: false,
+            defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
+            longPressSpeedUp = prefs[Keys.LONG_PRESS_SPEED_UP] ?: true,
+            longPressSpeedMultiplier = prefs[Keys.LONG_PRESS_MULTIPLIER] ?: 4.0f,
+            longPressVibration = prefs[Keys.LONG_PRESS_VIBRATION] ?: true,
+            rememberRatio = prefs[Keys.REMEMBER_RATIO] ?: false,
+            defaultRatio = prefs[Keys.DEFAULT_RATIO]?.let {
+                runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
+            } ?: AspectRatioMode.FIT,
+            tapRatioDirectSwitch = prefs[Keys.TAP_RATIO_DIRECT] ?: false,
+            visualEnhancerApplyToAll = prefs[Keys.VISUAL_APPLY_ALL] ?: true,
+            activeVisualPreset = prefs[Keys.ACTIVE_VISUAL_PRESET]?.let {
+                runCatching { VisualEnhancerPreset.valueOf(it) }.getOrNull()
+            } ?: VisualEnhancerPreset.ORIGINAL,
+            activeVisualizerTheme = prefs[Keys.ACTIVE_VISUALIZER_THEME]?.let {
+                runCatching { VisualizerTheme.valueOf(it) }.getOrNull()
+            } ?: VisualizerTheme.VINYL_TURNTABLE_3D,
+            activeEqPresetId = prefs[Keys.ACTIVE_EQ_PRESET_ID] ?: "dolby_atmos_cinema",
+            spatialAudioEnabled = prefs[Keys.SPATIAL_AUDIO_ENABLED] ?: true,
+            dolbyAtmosEnabled = prefs[Keys.DOLBY_ATMOS_ENABLED] ?: true,
+            decoderMode = prefs[Keys.DECODER_MODE]?.let {
+                runCatching { DecoderMode.valueOf(it) }.getOrNull()
+            } ?: DecoderMode.HARDWARE,
+            showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true
+        )
+    }
+
+    suspend fun update(transform: (PlayerPreferences) -> PlayerPreferences) {
+        context.dataStore.edit { prefs ->
+            val current = PlayerPreferences(
+                rememberSpeed = prefs[Keys.REMEMBER_SPEED] ?: false,
+                defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
+                longPressSpeedUp = prefs[Keys.LONG_PRESS_SPEED_UP] ?: true,
+                longPressSpeedMultiplier = prefs[Keys.LONG_PRESS_MULTIPLIER] ?: 4.0f,
+                longPressVibration = prefs[Keys.LONG_PRESS_VIBRATION] ?: true,
+                rememberRatio = prefs[Keys.REMEMBER_RATIO] ?: false,
+                defaultRatio = prefs[Keys.DEFAULT_RATIO]?.let {
+                    runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
+                } ?: AspectRatioMode.FIT,
+                tapRatioDirectSwitch = prefs[Keys.TAP_RATIO_DIRECT] ?: false,
+                visualEnhancerApplyToAll = prefs[Keys.VISUAL_APPLY_ALL] ?: true,
+                activeVisualPreset = prefs[Keys.ACTIVE_VISUAL_PRESET]?.let {
+                    runCatching { VisualEnhancerPreset.valueOf(it) }.getOrNull()
+                } ?: VisualEnhancerPreset.ORIGINAL,
+                activeVisualizerTheme = prefs[Keys.ACTIVE_VISUALIZER_THEME]?.let {
+                    runCatching { VisualizerTheme.valueOf(it) }.getOrNull()
+                } ?: VisualizerTheme.VINYL_TURNTABLE_3D,
+                activeEqPresetId = prefs[Keys.ACTIVE_EQ_PRESET_ID] ?: "dolby_atmos_cinema",
+                spatialAudioEnabled = prefs[Keys.SPATIAL_AUDIO_ENABLED] ?: true,
+                dolbyAtmosEnabled = prefs[Keys.DOLBY_ATMOS_ENABLED] ?: true,
+                decoderMode = prefs[Keys.DECODER_MODE]?.let {
+                    runCatching { DecoderMode.valueOf(it) }.getOrNull()
+                } ?: DecoderMode.HARDWARE,
+                showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true
+            )
+            val next = transform(current)
+            prefs[Keys.REMEMBER_SPEED] = next.rememberSpeed
+            prefs[Keys.DEFAULT_SPEED] = next.defaultSpeed
+            prefs[Keys.LONG_PRESS_SPEED_UP] = next.longPressSpeedUp
+            prefs[Keys.LONG_PRESS_MULTIPLIER] = next.longPressSpeedMultiplier
+            prefs[Keys.LONG_PRESS_VIBRATION] = next.longPressVibration
+            prefs[Keys.REMEMBER_RATIO] = next.rememberRatio
+            prefs[Keys.DEFAULT_RATIO] = next.defaultRatio.name
+            prefs[Keys.TAP_RATIO_DIRECT] = next.tapRatioDirectSwitch
+            prefs[Keys.VISUAL_APPLY_ALL] = next.visualEnhancerApplyToAll
+            prefs[Keys.ACTIVE_VISUAL_PRESET] = next.activeVisualPreset.name
+            prefs[Keys.ACTIVE_VISUALIZER_THEME] = next.activeVisualizerTheme.name
+            prefs[Keys.ACTIVE_EQ_PRESET_ID] = next.activeEqPresetId
+            prefs[Keys.SPATIAL_AUDIO_ENABLED] = next.spatialAudioEnabled
+            prefs[Keys.DOLBY_ATMOS_ENABLED] = next.dolbyAtmosEnabled
+            prefs[Keys.DECODER_MODE] = next.decoderMode.name
+            prefs[Keys.SHOW_SCREENSHOT_BTN] = next.showScreenshotButton
+        }
+    }
+}
