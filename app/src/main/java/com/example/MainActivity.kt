@@ -47,6 +47,7 @@ import com.example.ui.components.SpatialAudioEqStudioContent
 import com.example.ui.screens.LaunchIntroScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.Aura3DTheme
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.TextPrimary
@@ -57,6 +58,9 @@ object RouteSplash
 
 @Serializable
 object RouteLibrary
+
+@Serializable
+object RouteSettings
 
 @Serializable
 object RoutePlayer
@@ -181,8 +185,24 @@ class MainActivity : ComponentActivity() {
                             onOpenPlayer = {
                                 navController.navigate(RoutePlayer) { launchSingleTop = true }
                             },
+                            onOpenSettings = {
+                                navController.navigate(RouteSettings) { launchSingleTop = true }
+                            },
+                            onGrantStorageFolder = {
+                                storageFolderLauncher.launch(null)
+                            }
+                        )
+                    }
+
+                    composable<RouteSettings> {
+                        SettingsScreen(
+                            viewModel = playerViewModel,
+                            onBack = { navController.popBackStack() },
                             onOpenSpatialStudio = {
                                 navController.navigate(RouteSpatialStudio) { launchSingleTop = true }
+                            },
+                            onOpenPlayer = {
+                                navController.navigate(RoutePlayer) { launchSingleTop = true }
                             },
                             onPickVisualVideo = {
                                 videoPickerLauncher.launch(

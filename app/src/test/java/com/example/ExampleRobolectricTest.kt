@@ -80,19 +80,28 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("skip_intro_button").performClick()
         composeRule.waitForIdle()
 
-        // Verify Device Storage permission card & Library actions render
-        composeRule.onNodeWithTag("device_storage_permission_card").assertExists()
-        composeRule.onNodeWithTag("grant_storage_button").assertExists()
-        composeRule.onNodeWithTag("library_spatial_studio_button").assertExists()
+        // Verify Main Screen shows ONLY Folders and Settings icon (no search bar, no extra pills)
+        composeRule.onNodeWithTag("library_settings_button").assertExists()
+        composeRule.onNodeWithTag("folders_grid").assertExists()
+        composeRule.onNodeWithTag("folder_card_action_grant_storage").assertExists()
+        composeRule.onNodeWithTag("library_search_input").assertDoesNotExist()
 
-        // Verify Room seeded library loads
+        // Verify Room seeded library folder appears
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("media_card_stream_tears_of_steel_4k")
+            composeRule.onAllNodesWithTag("folder_card_cloud_streams")
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Open 3D Speakers & 8/16-Band EQ Studio and verify Clear Voice toggle
-        composeRule.onNodeWithTag("library_spatial_studio_button").performClick()
+        // Open Settings screen via Settings Icon and verify all settings + 3D Studio live inside it
+        composeRule.onNodeWithTag("library_settings_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_dolby_atmos_switch").assertExists()
+        composeRule.onNodeWithTag("settings_voice_clarity_switch").assertExists()
+        composeRule.onNodeWithTag("settings_grant_storage_button").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("settings_auto_rotate_switch").performScrollTo().assertExists()
+
+        // Open 3D Speakers & 8/16-Band EQ Studio from Settings
+        composeRule.onNodeWithTag("settings_open_3d_studio").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dolby_atmos_switch").assertExists()
         composeRule.onNodeWithTag("voice_clarity_switch").assertExists().performClick()
@@ -104,7 +113,13 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("studio_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Open a video item into PlayerScreen and verify sensor auto-rotate + gesture surface
+        // Back from Settings to Folders Main Screen
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+        composeRule.waitForIdle()
+
+        // Open Cloud Streams folder and play a video into PlayerScreen
+        composeRule.onNodeWithTag("folder_card_cloud_streams").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("video_gesture_surface").assertExists()

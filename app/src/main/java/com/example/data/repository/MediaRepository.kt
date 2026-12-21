@@ -85,13 +85,17 @@ class MediaRepository(
     suspend fun scanSingleTree(treeUri: Uri): Int = withContext(Dispatchers.IO) {
         val discovered = mutableListOf<MediaEntity>()
         val visited = mutableSetOf<String>()
-        val queue = ArrayDeque<Pair<String, Int>>()
+        val queue = ArrayDeque<Triple<String, Int, String>>()
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: return@withContext 0
-        queue.add(rootDocId to 0)
+        val rootFolderName = rootDocId
+            .substringAfterLast(':')
+            .substringAfterLast('/')
+            .ifBlank { "Phone Storage" }
+        queue.add(Triple(rootDocId, 0, rootFolderName))
 
         while (queue.isNotEmpty() && discovered.size < 400) {
-            val (docId, depth) = queue.removeFirst()
+            val (docId, depth, folderName) = queue.removeFirst()
             if (!visited.add(docId) || depth > 5) continue
 
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
@@ -114,13 +118,15 @@ class MediaRepository(
                         if (childId.isNullOrBlank()) continue
 
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            if (name?.startsWith(".") != true) {
-                                queue.add(childId to (depth + 1))
+                            val safeDirName = name ?: folderName
+                            if (!safeDirName.startsWith(".")) {
+                                queue.add(Triple(childId, depth + 1, safeDirName))
                             }
                             continue
                         }
 
-                        val ext = name.substringAfterLast('.', "").lowercase()
+                        val safeName = name ?: "Media File"
+                        val ext = safeName.substringAfterLast('.', "").lowercase()
                         val isVideo = mime?.startsWith("video/") == true || ext in VIDEO_EXTENSIONS
                         val isAudio = mime?.startsWith("audio/") == true || ext in AUDIO_EXTENSIONS
                         if (!isVideo && !isAudio) continue
@@ -129,7 +135,11 @@ class MediaRepository(
                         val docUriStr = docUri.toString()
                         val existing = mediaDao.findByUri(docUriStr)
                         if (existing != null) {
-                            discovered.add(existing)
+                            discovered.add(
+                                if (existing.artistOrChannel == "Device Storage" && folderName != "Device Storage") {
+                                    existing.copy(artistOrChannel = folderName)
+                                } else existing
+                            )
                             continue
                         }
 
@@ -138,7 +148,7 @@ class MediaRepository(
                         val stableId = "dev_${docUriStr.hashCode().toUInt()}"
                         val entry = MediaEntry(
                             id = stableId,
-                            title = name,
+                            title = safeName,
                             uri = docUriStr,
                             mediaType = mediaType,
                             sourceType = MediaSourceType.LOCAL,
@@ -148,7 +158,7 @@ class MediaRepository(
                             audioCodecLabel = if (isVideo) "Device Spatial Multi-Track" else "Device Lossless Audio",
                             isDolbyAtmos = true,
                             is4K = meta.is4K,
-                            artistOrChannel = "Device Storage",
+                            artistOrChannel = folderName,
                             queueOrder = -1,
                             addedAt = System.currentTimeMillis()
                         )

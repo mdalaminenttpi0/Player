@@ -10,7 +10,9 @@
     <string name="action_grant_storage">Allow Storage</string>
     <string name="action_rescan_storage">Rescan</string>
     <string name="action_spatial_studio">3D Sound &amp; EQ</string>
-    <string name="empty_library_title">No media in this view</string>
+    <string name="settings_title">Settings</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="empty_library_title">No media in this folder</string>
     <string name="empty_library_tip">Allow device storage folder access, pick videos/audio, or add a cloud stream URL to begin.</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_play_pause">Play or pause</string>
