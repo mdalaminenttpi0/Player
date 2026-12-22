@@ -98,79 +98,130 @@ class ExampleRobolectricTest {
     @Test
     fun `playback service initializes media session and notification provider`() {
         val controller = Robolectric.buildService(AuraPlaybackService::class.java).create()
-        val service = controller.get()
-        assertNotNull("AuraPlaybackService should create cleanly", service)
-        controller.destroy()
+        try {
+            val service = controller.get()
+            assertNotNull("AuraPlaybackService should create cleanly", service)
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test
     fun `launch main activity verify storage card voice clarity studio and player auto rotate`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val serviceController = Robolectric.buildService(AuraPlaybackService::class.java).create()
-        val service = serviceController.get()
-        val binder = service.onBind(Intent(MediaSessionService.SERVICE_INTERFACE))
-        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
-            ComponentName(app, AuraPlaybackService::class.java),
-            binder
-        )
+        try {
+            val service = serviceController.get()
+            val binder = service.onBind(Intent(MediaSessionService.SERVICE_INTERFACE))
+            Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+                ComponentName(app, AuraPlaybackService::class.java),
+                binder
+            )
 
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("skip_intro_button").assertExists()
-        composeRule.onNodeWithTag("skip_intro_button").performClick()
-        composeRule.waitForIdle()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("skip_intro_button").assertExists()
+            composeRule.onNodeWithTag("skip_intro_button").performClick()
+            composeRule.waitForIdle()
 
-        // Verify Main Screen shows ONLY Folders and Settings icon (no search bar, no extra pills)
-        composeRule.onNodeWithTag("library_settings_button").assertExists()
-        composeRule.onNodeWithTag("folders_grid").assertExists()
-        composeRule.onNodeWithTag("folder_card_action_grant_storage").assertExists()
-        composeRule.onNodeWithTag("library_search_input").assertDoesNotExist()
+            // Verify Main Screen shows ONLY Folders and Settings icon (no search bar, no extra pills)
+            composeRule.onNodeWithTag("library_settings_button").assertExists()
+            composeRule.onNodeWithTag("folders_grid").assertExists()
+            composeRule.onNodeWithTag("folder_card_action_grant_storage").assertExists()
+            composeRule.onNodeWithTag("library_search_input").assertDoesNotExist()
 
-        // Verify Room seeded library folder appears
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("folder_card_cloud_streams")
-                .fetchSemanticsNodes().isNotEmpty()
+            // Verify Room seeded library folder appears
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("folder_card_cloud_streams")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Open Settings screen via Settings Icon and verify all settings + 3D Studio + Subtitle + Time/Battery live inside it
+            composeRule.onNodeWithTag("library_settings_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_dolby_atmos_switch").assertExists()
+            composeRule.onNodeWithTag("settings_voice_clarity_switch").assertExists()
+            composeRule.onNodeWithTag("settings_grant_storage_button").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("settings_auto_rotate_switch").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("settings_time_battery_switch").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("settings_time_pos_BOTTOM").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings_time_pos_TOP").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings_subtitle_size_slider").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("settings_subtitle_color_CYAN").performScrollTo().performClick()
+
+            // Open 3D Speakers & 8/16-Band EQ Studio from Settings
+            composeRule.onNodeWithTag("settings_open_3d_studio").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("dolby_atmos_switch").assertExists()
+            composeRule.onNodeWithTag("voice_clarity_switch").assertExists().performClick()
+            composeRule.onNodeWithTag("voice_clarity_switch").performClick()
+            composeRule.onNodeWithTag("speaker_node_0").assertExists().performClick()
+            composeRule.onNodeWithTag("speakers_reset_button").assertExists().performClick()
+            composeRule.onNodeWithTag("eq_band_mode_toggle").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("eq_master_switch").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("studio_done_button").performScrollTo().performClick()
+            composeRule.waitForIdle()
+
+            // Back from Settings to Folders Main Screen
+            composeRule.onNodeWithTag("settings_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Open Cloud Streams folder and play a video into PlayerScreen
+            composeRule.onNodeWithTag("folder_card_cloud_streams").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("video_gesture_surface").assertExists()
+            composeRule.onNodeWithTag("time_battery_overlay").assertExists()
+            assertEquals(
+                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+                composeRule.activity.requestedOrientation
+            )
+
+            fun ensureControlVisible(tag: String) {
+                if (composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) {
+                    composeRule.onNodeWithTag("video_gesture_surface").performClick()
+                    composeRule.mainClock.advanceTimeBy(450L)
+                    composeRule.waitForIdle()
+                }
+                composeRule.waitUntil(timeoutMillis = 3_000L) {
+                    composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+
+            // Verify Subtitle customization drawer controls
+            ensureControlVisible("player_subtitles_button")
+            composeRule.onNodeWithTag("player_subtitles_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("subtitle_size_increase").performClick()
+            composeRule.onNodeWithTag("subtitle_color_YELLOW").performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify Screen Lock freezes Auto-Rotate and keeps Time & Battery visible
+            ensureControlVisible("player_lock_button")
+            composeRule.onNodeWithTag("player_lock_button").performClick()
+            composeRule.waitForIdle()
+            assertEquals(
+                ActivityInfo.SCREEN_ORIENTATION_LOCKED,
+                composeRule.activity.requestedOrientation
+            )
+            composeRule.onNodeWithTag("time_battery_overlay").assertExists()
+
+            // Unlock restores Auto-Rotate
+            ensureControlVisible("player_unlock_button")
+            composeRule.onNodeWithTag("player_unlock_button").performClick()
+            composeRule.waitForIdle()
+            assertEquals(
+                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+                composeRule.activity.requestedOrientation
+            )
+
+            // Verify DownloadManager initializes cleanly on Main
+            val dm = AuraDownloadUtil.getDownloadManager(app)
+            assertNotNull(dm)
+        } finally {
+            serviceController.destroy()
         }
-
-        // Open Settings screen via Settings Icon and verify all settings + 3D Studio live inside it
-        composeRule.onNodeWithTag("library_settings_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_dolby_atmos_switch").assertExists()
-        composeRule.onNodeWithTag("settings_voice_clarity_switch").assertExists()
-        composeRule.onNodeWithTag("settings_grant_storage_button").performScrollTo().assertExists()
-        composeRule.onNodeWithTag("settings_auto_rotate_switch").performScrollTo().assertExists()
-
-        // Open 3D Speakers & 8/16-Band EQ Studio from Settings
-        composeRule.onNodeWithTag("settings_open_3d_studio").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dolby_atmos_switch").assertExists()
-        composeRule.onNodeWithTag("voice_clarity_switch").assertExists().performClick()
-        composeRule.onNodeWithTag("voice_clarity_switch").performClick()
-        composeRule.onNodeWithTag("speaker_node_0").assertExists().performClick()
-        composeRule.onNodeWithTag("speakers_reset_button").assertExists().performClick()
-        composeRule.onNodeWithTag("eq_band_mode_toggle").performScrollTo().assertExists()
-        composeRule.onNodeWithTag("eq_master_switch").performScrollTo().assertExists()
-        composeRule.onNodeWithTag("studio_done_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        // Back from Settings to Folders Main Screen
-        composeRule.onNodeWithTag("settings_back_button").performClick()
-        composeRule.waitForIdle()
-
-        // Open Cloud Streams folder and play a video into PlayerScreen
-        composeRule.onNodeWithTag("folder_card_cloud_streams").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("video_gesture_surface").assertExists()
-        assertEquals(
-            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
-            composeRule.activity.requestedOrientation
-        )
-
-        // Verify DownloadManager initializes cleanly on Main
-        val dm = AuraDownloadUtil.getDownloadManager(app)
-        assertNotNull(dm)
-        serviceController.destroy()
     }
 
     @Test

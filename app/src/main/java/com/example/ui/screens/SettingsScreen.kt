@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -52,6 +54,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -81,8 +85,11 @@ import com.example.data.model.DecoderMode
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.ReverbRoomMode
+import com.example.data.model.StatusOverlayPosition
+import com.example.data.model.SubtitleColorPreset
 import com.example.data.model.VisualEnhancerPreset
 import com.example.data.model.VisualizerTheme
+import kotlin.math.roundToInt
 import com.example.ui.PlayerViewModel
 import com.example.ui.theme.AtmosGold
 import com.example.ui.theme.EmeraldBright
@@ -410,13 +417,55 @@ fun SettingsScreen(
                 ) {
                     SettingsSwitchRow(
                         title = "Auto-Rotate Screen",
-                        subtitle = "Automatically switch portrait/landscape with phone orientation",
+                        subtitle = "Automatically switch portrait/landscape with phone orientation (locks when Screen Lock is on)",
                         checked = preferences.autoRotateEnabled,
                         onCheckedChange = { enabled ->
                             viewModel.updatePreferences { it.copy(autoRotateEnabled = enabled) }
                         },
                         testTag = "settings_auto_rotate_switch"
                     )
+                    SettingsSwitchRow(
+                        title = "Show Time (HH:MM:SS) & Battery (%)",
+                        subtitle = "Display live time & battery on player screen and when locked",
+                        checked = preferences.showTimeBatteryOverlay,
+                        onCheckedChange = { show ->
+                            viewModel.updatePreferences { it.copy(showTimeBatteryOverlay = show) }
+                        },
+                        testTag = "settings_time_battery_switch"
+                    )
+                    if (preferences.showTimeBatteryOverlay) {
+                        Text("Time & Battery Position", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StatusOverlayPosition.entries.forEach { pos ->
+                                val selected = preferences.timeBatteryPosition == pos
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) EmeraldPrimary else ObsidianCard,
+                                    border = BorderStroke(1.dp, if (selected) EmeraldBright else GlassBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            viewModel.updatePreferences { it.copy(timeBatteryPosition = pos) }
+                                        }
+                                        .testTag("settings_time_pos_${pos.name}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = pos.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (selected) ObsidianBlack else TextPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     SettingsSwitchRow(
                         title = "Show Screenshot Button",
                         subtitle = "Display quick frame capture button on player side",
@@ -488,6 +537,82 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+
+                // 3B. SUBTITLE COLOR & SIZE
+                SettingsSectionCard(
+                    icon = Icons.Rounded.ClosedCaption,
+                    title = "Subtitle Appearance",
+                    accent = SpatialCyan
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Subtitle Font Size", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+                        Text(
+                            text = "${preferences.subtitleFontSizeSp.roundToInt()} sp",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = EmeraldBright
+                        )
+                    }
+                    Slider(
+                        value = preferences.subtitleFontSizeSp,
+                        onValueChange = { sz ->
+                            viewModel.updatePreferences { it.copy(subtitleFontSizeSp = sz.coerceIn(12f, 40f)) }
+                        },
+                        valueRange = 12f..40f,
+                        modifier = Modifier.testTag("settings_subtitle_size_slider"),
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = EmeraldPrimary)
+                    )
+
+                    Text("Subtitle Text Color", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SubtitleColorPreset.entries.forEach { preset ->
+                            val selected = preferences.subtitleColor == preset
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(preset.argb),
+                                border = BorderStroke(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) EmeraldPrimary else GlassBorder
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        viewModel.updatePreferences { it.copy(subtitleColor = preset) }
+                                    }
+                                    .testTag("settings_subtitle_color_${preset.name}")
+                            ) {
+                                if (selected) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = preset.label,
+                                            tint = ObsidianBlack,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSwitchRow(
+                        title = "Subtitle Dark Backdrop",
+                        subtitle = "Improve readability over bright scenes",
+                        checked = preferences.subtitleBackgroundEnabled,
+                        onCheckedChange = { bg ->
+                            viewModel.updatePreferences { it.copy(subtitleBackgroundEnabled = bg) }
+                        }
+                    )
                 }
 
                 // 4. PLAYBACK & DECODER DEFAULTS

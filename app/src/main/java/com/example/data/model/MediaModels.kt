@@ -88,6 +88,20 @@ enum class ReverbRoomMode(val label: String, val presetId: Short) {
     PLATE("Master Plate", 6)
 }
 
+enum class StatusOverlayPosition(val label: String) {
+    TOP("Top"),
+    BOTTOM("Bottom")
+}
+
+enum class SubtitleColorPreset(val label: String, val argb: Long) {
+    WHITE("White", 0xFFFFFFFF),
+    YELLOW("Gold", 0xFFFFD54F),
+    CYAN("Cyan", 0xFF38BDF8),
+    EMERALD("Emerald", 0xFF34D399),
+    PINK("Pink", 0xFFF472B6),
+    ORANGE("Orange", 0xFFFB923C)
+}
+
 @Serializable
 data class MediaEntry(
     val id: String,
@@ -156,5 +170,10 @@ data class PlayerPreferences(
     val dolbyAtmosEnabled: Boolean = true,
     val decoderMode: DecoderMode = DecoderMode.HARDWARE,
     val showScreenshotButton: Boolean = true,
-    val autoRotateEnabled: Boolean = true
+    val autoRotateEnabled: Boolean = true,
+    val showTimeBatteryOverlay: Boolean = true,
+    val timeBatteryPosition: StatusOverlayPosition = StatusOverlayPosition.TOP,
+    val subtitleFontSizeSp: Float = 18f,
+    val subtitleColor: SubtitleColorPreset = SubtitleColorPreset.WHITE,
+    val subtitleBackgroundEnabled: Boolean = true
 )

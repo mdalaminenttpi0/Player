@@ -87,8 +87,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
 import com.example.data.model.AspectRatioMode
@@ -99,6 +101,8 @@ import com.example.data.model.MediaEntry
 import com.example.data.model.PlayerPreferences
 import com.example.data.model.RepeatModeOption
 import com.example.data.model.ReverbRoomMode
+import com.example.data.model.StatusOverlayPosition
+import com.example.data.model.SubtitleColorPreset
 import com.example.data.model.VisualEnhancerPreset
 import com.example.ui.PlayerDrawerRoute
 import com.example.ui.PlayerUiState
@@ -240,10 +244,12 @@ fun PlayerOverlayDrawerHost(
             PlayerDrawerRoute.SUBTITLE -> SubtitleDrawer(
                 enabled = uiState.subtitlesEnabled,
                 tracks = uiState.subtitleTracks,
+                preferences = preferences,
                 onBack = onClose,
                 onToggleEnabled = onToggleSubtitles,
                 onSelectTrack = onSelectSubtitleTrack,
-                onOpenFile = onOpenSubtitleFile
+                onOpenFile = onOpenSubtitleFile,
+                onUpdatePrefs = onUpdatePrefs
             )
             PlayerDrawerRoute.AUDIO_TRACK -> AudioTrackDrawer(
                 tracks = uiState.audioTracks,
@@ -261,6 +267,7 @@ fun PlayerOverlayDrawerHost(
                 onDecoderChange = { mode -> onUpdatePrefs { it.copy(decoderMode = mode) } },
                 onScreenshotToggle = { show -> onUpdatePrefs { it.copy(showScreenshotButton = show) } },
                 onAutoRotateToggle = { enabled -> onUpdatePrefs { it.copy(autoRotateEnabled = enabled) } },
+                onUpdatePrefs = onUpdatePrefs,
                 onOpenColorTuner = { onNavigateDrawer(PlayerDrawerRoute.COLOR_TUNER) },
                 onShare = onShareCurrent,
                 onOpenProperties = { onNavigateDrawer(PlayerDrawerRoute.PROPERTIES) }
@@ -1102,10 +1109,12 @@ private fun RatioCircleChip(mode: AspectRatioMode, selected: Boolean, onClick: (
 private fun SubtitleDrawer(
     enabled: Boolean,
     tracks: List<TrackOptionUi>,
+    preferences: PlayerPreferences,
     onBack: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectTrack: (TrackOptionUi?) -> Unit,
-    onOpenFile: () -> Unit
+    onOpenFile: () -> Unit,
+    onUpdatePrefs: ((PlayerPreferences) -> PlayerPreferences) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -1134,6 +1143,160 @@ private fun SubtitleDrawer(
             Spacer(Modifier.width(8.dp))
             Text("Open Subtitle File (.srt / .vtt / .ass)")
         }
+
+        HorizontalDivider(color = GlassBorder)
+        Text("Subtitle Style & Size", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+
+        // Live preview box
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF0A0E12),
+            border = BorderStroke(1.dp, GlassBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (preferences.subtitleBackgroundEnabled) Color(0xAA000000) else Color.Transparent
+                ) {
+                    Text(
+                        text = "Sample Subtitle Preview",
+                        color = Color(preferences.subtitleColor.argb),
+                        fontSize = preferences.subtitleFontSizeSp.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Font Size slider + steppers (12sp..40sp)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Font Size", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                Text(
+                    text = "${preferences.subtitleFontSizeSp.roundToInt()} sp",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = EmeraldBright
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = ObsidianCard,
+                    border = BorderStroke(1.dp, GlassBorder),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onUpdatePrefs {
+                                it.copy(subtitleFontSizeSp = (it.subtitleFontSizeSp - 2f).coerceIn(12f, 40f))
+                            }
+                        }
+                        .testTag("subtitle_size_decrease")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("A-", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                    }
+                }
+                Slider(
+                    value = preferences.subtitleFontSizeSp,
+                    onValueChange = { sz ->
+                        onUpdatePrefs { it.copy(subtitleFontSizeSp = sz.coerceIn(12f, 40f)) }
+                    },
+                    valueRange = 12f..40f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = EmeraldPrimary)
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = ObsidianCard,
+                    border = BorderStroke(1.dp, GlassBorder),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onUpdatePrefs {
+                                it.copy(subtitleFontSizeSp = (it.subtitleFontSizeSp + 2f).coerceIn(12f, 40f))
+                            }
+                        }
+                        .testTag("subtitle_size_increase")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("A+", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                    }
+                }
+            }
+        }
+
+        // Subtitle Color swatches
+        Text("Subtitle Color", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SubtitleColorPreset.entries.forEach { preset ->
+                val selected = preferences.subtitleColor == preset
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(preset.argb),
+                        border = BorderStroke(
+                            width = if (selected) 3.dp else 1.dp,
+                            color = if (selected) EmeraldPrimary else GlassBorder
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                onUpdatePrefs { it.copy(subtitleColor = preset) }
+                            }
+                            .testTag("subtitle_color_${preset.name}")
+                    ) {
+                        if (selected) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = preset.label,
+                                    tint = ObsidianBlack,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = preset.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) EmeraldBright else TextSecondary
+                    )
+                }
+            }
+        }
+
+        SettingsToggleRow(
+            title = "Subtitle Dark Backdrop",
+            subtitle = "Adds a semi-transparent background behind subtitle text",
+            checked = preferences.subtitleBackgroundEnabled,
+            onCheckedChange = { bg -> onUpdatePrefs { it.copy(subtitleBackgroundEnabled = bg) } }
+        )
 
         HorizontalDivider(color = GlassBorder)
         Text("Embedded & Loaded Tracks", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
@@ -1266,6 +1429,7 @@ private fun ToolsBrightnessVolumeDrawer(
     onDecoderChange: (DecoderMode) -> Unit,
     onScreenshotToggle: (Boolean) -> Unit,
     onAutoRotateToggle: (Boolean) -> Unit,
+    onUpdatePrefs: ((PlayerPreferences) -> PlayerPreferences) -> Unit,
     onOpenColorTuner: () -> Unit,
     onShare: () -> Unit,
     onOpenProperties: () -> Unit
@@ -1338,6 +1502,37 @@ private fun ToolsBrightnessVolumeDrawer(
             checked = preferences.autoRotateEnabled,
             onCheckedChange = onAutoRotateToggle
         )
+        SettingsToggleRow(
+            title = "Show Time (HH:MM:SS) & Battery (%)",
+            subtitle = "Keep live clock and battery percentage visible including when screen is locked.",
+            checked = preferences.showTimeBatteryOverlay,
+            onCheckedChange = { show -> onUpdatePrefs { it.copy(showTimeBatteryOverlay = show) } }
+        )
+        if (preferences.showTimeBatteryOverlay) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatusOverlayPosition.entries.forEach { pos ->
+                    val selected = preferences.timeBatteryPosition == pos
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (selected) EmeraldPrimary else ObsidianCard,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { onUpdatePrefs { it.copy(timeBatteryPosition = pos) } }
+                            .testTag("tools_time_pos_${pos.name}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Clock & Battery: ${pos.label}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) ObsidianBlack else TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
         SettingsToggleRow(
             title = "Custom Screenshot Button",
             subtitle = "Show floating frame capture button on player edge.",

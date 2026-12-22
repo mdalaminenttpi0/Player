@@ -12,6 +12,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DecoderMode
 import com.example.data.model.PlayerPreferences
+import com.example.data.model.StatusOverlayPosition
+import com.example.data.model.SubtitleColorPreset
 import com.example.data.model.VisualEnhancerPreset
 import com.example.data.model.VisualizerTheme
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +41,11 @@ class PreferencesRepository(private val context: Context) {
         val DECODER_MODE = stringPreferencesKey("decoder_mode")
         val SHOW_SCREENSHOT_BTN = booleanPreferencesKey("show_screenshot_btn")
         val AUTO_ROTATE_ENABLED = booleanPreferencesKey("auto_rotate_enabled")
+        val SHOW_TIME_BATTERY = booleanPreferencesKey("show_time_battery")
+        val TIME_BATTERY_POSITION = stringPreferencesKey("time_battery_position")
+        val SUBTITLE_FONT_SIZE_SP = floatPreferencesKey("subtitle_font_size_sp")
+        val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
+        val SUBTITLE_BG_ENABLED = booleanPreferencesKey("subtitle_bg_enabled")
         val STORAGE_TREE_URIS = stringSetPreferencesKey("storage_tree_uris")
     }
 
@@ -86,7 +93,16 @@ class PreferencesRepository(private val context: Context) {
                 runCatching { DecoderMode.valueOf(it) }.getOrNull()
             } ?: DecoderMode.HARDWARE,
             showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
-            autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true
+            autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true,
+            showTimeBatteryOverlay = prefs[Keys.SHOW_TIME_BATTERY] ?: true,
+            timeBatteryPosition = prefs[Keys.TIME_BATTERY_POSITION]?.let {
+                runCatching { StatusOverlayPosition.valueOf(it) }.getOrNull()
+            } ?: StatusOverlayPosition.TOP,
+            subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE_SP] ?: 18f).coerceIn(12f, 40f),
+            subtitleColor = prefs[Keys.SUBTITLE_COLOR]?.let {
+                runCatching { SubtitleColorPreset.valueOf(it) }.getOrNull()
+            } ?: SubtitleColorPreset.WHITE,
+            subtitleBackgroundEnabled = prefs[Keys.SUBTITLE_BG_ENABLED] ?: true
         )
     }
 
@@ -117,7 +133,16 @@ class PreferencesRepository(private val context: Context) {
                     runCatching { DecoderMode.valueOf(it) }.getOrNull()
                 } ?: DecoderMode.HARDWARE,
                 showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
-                autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true
+                autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true,
+                showTimeBatteryOverlay = prefs[Keys.SHOW_TIME_BATTERY] ?: true,
+                timeBatteryPosition = prefs[Keys.TIME_BATTERY_POSITION]?.let {
+                    runCatching { StatusOverlayPosition.valueOf(it) }.getOrNull()
+                } ?: StatusOverlayPosition.TOP,
+                subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE_SP] ?: 18f).coerceIn(12f, 40f),
+                subtitleColor = prefs[Keys.SUBTITLE_COLOR]?.let {
+                    runCatching { SubtitleColorPreset.valueOf(it) }.getOrNull()
+                } ?: SubtitleColorPreset.WHITE,
+                subtitleBackgroundEnabled = prefs[Keys.SUBTITLE_BG_ENABLED] ?: true
             )
             val next = transform(current)
             prefs[Keys.REMEMBER_SPEED] = next.rememberSpeed
@@ -137,6 +162,11 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.DECODER_MODE] = next.decoderMode.name
             prefs[Keys.SHOW_SCREENSHOT_BTN] = next.showScreenshotButton
             prefs[Keys.AUTO_ROTATE_ENABLED] = next.autoRotateEnabled
+            prefs[Keys.SHOW_TIME_BATTERY] = next.showTimeBatteryOverlay
+            prefs[Keys.TIME_BATTERY_POSITION] = next.timeBatteryPosition.name
+            prefs[Keys.SUBTITLE_FONT_SIZE_SP] = next.subtitleFontSizeSp.coerceIn(12f, 40f)
+            prefs[Keys.SUBTITLE_COLOR] = next.subtitleColor.name
+            prefs[Keys.SUBTITLE_BG_ENABLED] = next.subtitleBackgroundEnabled
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -111,6 +112,7 @@ data class PlayerUiState(
     val customSaturation: Float = 1.0f,
     val customBrightnessShift: Float = 0f,
     val subtitlesEnabled: Boolean = true,
+    val currentCues: List<String> = emptyList(),
     val audioTracks: List<TrackOptionUi> = emptyList(),
     val subtitleTracks: List<TrackOptionUi> = emptyList(),
     val abRepeatStartMs: Long? = null,
@@ -240,10 +242,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.value = _uiState.value.copy(
                         currentMedia = entry,
                         isAudioOnlyMode = entry.mediaType == MediaType.AUDIO,
+                        currentCues = emptyList(),
                         abRepeatStartMs = null,
                         abRepeatEndMs = null
                     )
                 }
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                val cueTexts = cueGroup.cues
+                    .mapNotNull { it.text?.toString()?.trim() }
+                    .filter { it.isNotEmpty() }
+                _uiState.value = _uiState.value.copy(currentCues = cueTexts)
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {

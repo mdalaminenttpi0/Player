@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -57,6 +61,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
@@ -75,6 +81,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -110,6 +117,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -124,6 +132,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -136,6 +145,7 @@ import com.example.data.model.AspectRatioMode
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MediaType
 import com.example.data.model.PlayerPreferences
+import com.example.data.model.StatusOverlayPosition
 import com.example.data.model.VisualEnhancerPreset
 import com.example.data.model.VisualizerTheme
 import com.example.ui.PlayerDrawerRoute
@@ -155,6 +165,8 @@ import com.example.ui.theme.SpatialCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -244,30 +256,51 @@ fun PlayerScreen(
     var activeHud by remember { mutableStateOf(GestureHudType.NONE) }
     var seekPreviewMs by remember { mutableLongStateOf(0L) }
     var hudText by remember { mutableStateOf("") }
-    var pinchScale by remember(uiState.currentMedia?.id, uiState.activeAspectRatio) {
+    var pinchScale by remember(uiState.currentMedia?.id) {
         mutableFloatStateOf(1f)
     }
-    var panOffset by remember(uiState.currentMedia?.id, uiState.activeAspectRatio) {
+    var panOffset by remember(uiState.currentMedia?.id) {
         mutableStateOf(Offset.Zero)
     }
 
     var manualOrientationHold by remember { mutableStateOf(false) }
     var targetManualLandscape by remember { mutableStateOf(false) }
 
-    // Smart Auto-Rotate: obeys device accelerometer even if Android Quick Settings auto-rotate is off,
-    // and automatically releases a manual Rotate tap once the physical device aligns with it.
-    LaunchedEffect(preferences.autoRotateEnabled, manualOrientationHold, uiState.isAudioOnlyMode) {
+    // Smart Auto-Rotate + Screen Lock orientation freeze:
+    // Locking screen controls also locks current orientation; unlocking restores auto-rotate.
+    LaunchedEffect(
+        preferences.autoRotateEnabled,
+        manualOrientationHold,
+        uiState.isAudioOnlyMode,
+        uiState.isControlsLocked
+    ) {
         if (activity != null && !uiState.isAudioOnlyMode) {
-            if (preferences.autoRotateEnabled && !manualOrientationHold) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            } else if (!preferences.autoRotateEnabled && !manualOrientationHold) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            when {
+                uiState.isControlsLocked -> {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                }
+                preferences.autoRotateEnabled && !manualOrientationHold -> {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                }
+                !preferences.autoRotateEnabled && !manualOrientationHold -> {
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
         }
     }
 
-    DisposableEffect(activity, preferences.autoRotateEnabled, manualOrientationHold, targetManualLandscape) {
-        val listener = if (activity != null && preferences.autoRotateEnabled && manualOrientationHold) {
+    DisposableEffect(
+        activity,
+        preferences.autoRotateEnabled,
+        manualOrientationHold,
+        targetManualLandscape,
+        uiState.isControlsLocked
+    ) {
+        val listener = if (activity != null &&
+            !uiState.isControlsLocked &&
+            preferences.autoRotateEnabled &&
+            manualOrientationHold
+        ) {
             object : OrientationEventListener(activity) {
                 override fun onOrientationChanged(orientation: Int) {
                     if (orientation == ORIENTATION_UNKNOWN) return
@@ -352,8 +385,7 @@ fun PlayerScreen(
                     pinchScale = newScale
                     panOffset = newPan
                     activeHud = GestureHudType.ZOOM
-                    hudText = if (newScale <= 1.02f) "1.0x Fit"
-                    else String.format(Locale.US, "%.1fx", newScale)
+                    hudText = "${(newScale * 100f).roundToInt()}%"
                 },
                 onPinchEnd = {
                     if (activeHud == GestureHudType.ZOOM) {
@@ -439,7 +471,7 @@ fun PlayerScreen(
                     pinchScale = 1f
                     panOffset = Offset.Zero
                     activeHud = GestureHudType.ZOOM
-                    hudText = "1.0x Fit"
+                    hudText = "100%"
                 },
                 onBack = {
                     manualOrientationHold = false
@@ -504,6 +536,40 @@ fun PlayerScreen(
                 },
                 onAspectRatioLongClick = { viewModel.openDrawer(PlayerDrawerRoute.RATIO) }
             )
+
+            // CUSTOMIZABLE LIVE SUBTITLES OVERLAY
+            if (uiState.subtitlesEnabled && uiState.currentCues.isNotEmpty()) {
+                val bottomPadding = when {
+                    uiState.isControlsVisible && !uiState.isControlsLocked -> 124.dp
+                    preferences.showTimeBatteryOverlay && preferences.timeBatteryPosition == StatusOverlayPosition.BOTTOM -> 62.dp
+                    else -> 28.dp
+                }
+                LiveSubtitleOverlay(
+                    cues = uiState.currentCues,
+                    fontSizeSp = preferences.subtitleFontSizeSp,
+                    textColor = Color(preferences.subtitleColor.argb),
+                    showBackground = preferences.subtitleBackgroundEnabled,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = bottomPadding)
+                )
+            }
+
+            // LIVE TIME (HH:MM:SS) & BATTERY (%) OVERLAY (Top or Bottom per user choice, including on Screen Lock)
+            if (preferences.showTimeBatteryOverlay) {
+                val isTop = preferences.timeBatteryPosition == StatusOverlayPosition.TOP
+                val controlsPaddingTop = if (isTop && uiState.isControlsVisible && !uiState.isControlsLocked) 104.dp else 10.dp
+                val controlsPaddingBottom = if (!isTop && uiState.isControlsVisible && !uiState.isControlsLocked) 114.dp else 12.dp
+                TimeBatteryStatusOverlay(
+                    modifier = Modifier
+                        .align(if (isTop) Alignment.TopCenter else Alignment.BottomCenter)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = controlsPaddingTop, bottom = controlsPaddingBottom)
+                )
+            }
         }
 
         // Gesture / Long-press / Buffering HUD Pills
@@ -781,21 +847,20 @@ private fun VideoPlaybackSurfaceLayer(
                             }
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
-                            val nextScale = (latestScale * zoomChange).coerceIn(1f, 4f)
-                            val clampedScale = if (nextScale < 1.03f && zoomChange <= 1f) 1f else nextScale
-                            val nextPan = if (clampedScale <= 1.01f) {
+                            val nextScale = (latestScale * zoomChange).coerceIn(0.25f, 8.0f)
+                            val nextPan = if (nextScale <= 1.02f) {
                                 Offset.Zero
                             } else {
-                                val maxX = (size.width * (clampedScale - 1f)) * 0.5f
-                                val maxY = (size.height * (clampedScale - 1f)) * 0.5f
+                                val maxX = (size.width * (nextScale - 1f)) * 0.5f
+                                val maxY = (size.height * (nextScale - 1f)) * 0.5f
                                 Offset(
                                     x = (latestPan.x + panChange.x).coerceIn(-maxX, maxX),
                                     y = (latestPan.y + panChange.y).coerceIn(-maxY, maxY)
                                 )
                             }
-                            latestScale = clampedScale
+                            latestScale = nextScale
                             latestPan = nextPan
-                            onPinchTransform(clampedScale, nextPan)
+                            onPinchTransform(nextScale, nextPan)
                             event.changes.forEach { it.consume() }
                         } else if (!isTransform) {
                             val change = pressed.first()
@@ -809,7 +874,7 @@ private fun VideoPlaybackSurfaceLayer(
                             }
 
                             if (dragSlopPassed) {
-                                if (latestScale > 1.05f) {
+                                if (latestScale > 1.02f) {
                                     // Pan zoomed video smoothly with one finger
                                     val maxX = (size.width * (latestScale - 1f)) * 0.5f
                                     val maxY = (size.height * (latestScale - 1f)) * 0.5f
@@ -950,6 +1015,7 @@ private fun VideoControlsOverlay(
                         .size(52.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onToggleLock)
+                        .testTag("player_unlock_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1032,7 +1098,10 @@ private fun VideoControlsOverlay(
                                 tint = if (preferences.activeVisualPreset != VisualEnhancerPreset.ORIGINAL) EmeraldPrimary else TextPrimary
                             )
                         }
-                        IconButton(onClick = onOpenSubtitles) {
+                        IconButton(
+                            onClick = onOpenSubtitles,
+                            modifier = Modifier.testTag("player_subtitles_button")
+                        ) {
                             Icon(Icons.Rounded.ClosedCaption, contentDescription = stringResource(R.string.cd_subtitles), tint = TextPrimary)
                         }
                         IconButton(onClick = onOpenQueue) {
@@ -1078,10 +1147,11 @@ private fun VideoControlsOverlay(
                             "Display & Boost Tools",
                             onClick = onOpenTools
                         )
-                        if (pinchScale > 1.02f) {
+                        if (abs(pinchScale - 1f) > 0.02f) {
                             QuickCircleTextPill(
-                                text = String.format(Locale.US, "%.1fx", pinchScale),
-                                onClick = onResetZoom
+                                text = "${(pinchScale * 100f).roundToInt()}%",
+                                onClick = onResetZoom,
+                                modifier = Modifier.testTag("zoom_reset_pill")
                             )
                         }
                     }
@@ -1149,7 +1219,10 @@ private fun VideoControlsOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(onClick = onToggleLock) {
+                        IconButton(
+                            onClick = onToggleLock,
+                            modifier = Modifier.testTag("player_lock_button")
+                        ) {
                             Icon(Icons.Rounded.LockOpen, contentDescription = stringResource(R.string.cd_lock_controls), tint = TextPrimary)
                         }
                         IconButton(onClick = { onSeekBy(-10_000L) }) {
@@ -1578,12 +1651,148 @@ private fun QuickCircleIconPill(
 }
 
 @Composable
-private fun QuickCircleTextPill(text: String, onClick: () -> Unit) {
+private fun LiveSubtitleOverlay(
+    cues: List<String>,
+    fontSizeSp: Float,
+    textColor: Color,
+    showBackground: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val combinedText = cues.joinToString("\n")
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (showBackground) Color(0xAA000000) else Color.Transparent,
+        modifier = modifier.testTag("live_subtitle_overlay")
+    ) {
+        Text(
+            text = combinedText,
+            color = textColor,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.3f).sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                shadow = Shadow(
+                    color = Color.Black,
+                    offset = Offset(1.5f, 1.5f),
+                    blurRadius = 4f
+                )
+            ),
+            modifier = Modifier.padding(
+                horizontal = if (showBackground) 14.dp else 4.dp,
+                vertical = if (showBackground) 6.dp else 2.dp
+            )
+        )
+    }
+}
+
+@Composable
+private fun TimeBatteryStatusOverlay(
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var timeText by remember { mutableStateOf("") }
+    var batteryPct by remember { mutableStateOf<Int?>(null) }
+    var isCharging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val formatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        while (true) {
+            timeText = formatter.format(Date())
+            delay(1000L)
+        }
+    }
+
+    DisposableEffect(context) {
+        fun updateFromIntent(intent: Intent?) {
+            if (intent == null) return
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) {
+                batteryPct = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+            }
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        }
+
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        val sticky = runCatching { context.registerReceiver(null, filter) }.getOrNull()
+        updateFromIntent(sticky)
+        if (batteryPct == null) {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val prop = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (prop != null && prop in 0..100) {
+                batteryPct = prop
+            }
+        }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                updateFromIntent(intent)
+            }
+        }
+        runCatching { context.registerReceiver(receiver, filter) }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0x990B1016),
+        border = BorderStroke(1.dp, GlassBorder),
+        modifier = modifier.testTag("time_battery_overlay")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = "Current time",
+                tint = SpatialCyan,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = timeText.ifEmpty { "--:--:--" },
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "•",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+            Icon(
+                imageVector = if (isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
+                contentDescription = "Battery percentage",
+                tint = if (isCharging) EmeraldBright else AtmosGold,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = batteryPct?.let { "$it%" } ?: "--%",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isCharging) EmeraldBright else TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickCircleTextPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
         shape = CircleShape,
         color = Color(0x8810151C),
         border = BorderStroke(1.dp, GlassBorder),
-        modifier = Modifier
+        modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
