@@ -191,6 +191,12 @@ interface MediaDao {
     @Query("UPDATE media_items SET queueOrder = :order WHERE id = :id")
     suspend fun updateQueueOrder(id: String, order: Int)
 
+    @Query("SELECT * FROM media_items WHERE sourceType = 'LOCAL' AND durationMs = 0 LIMIT :limit")
+    suspend fun findUnenrichedLocalMedia(limit: Int = 500): List<MediaEntity>
+
+    @Query("UPDATE media_items SET durationMs = :durationMs, resolutionLabel = :resolutionLabel, is4K = :is4K WHERE id = :id")
+    suspend fun updateMediaMetadata(id: String, durationMs: Long, resolutionLabel: String, is4K: Boolean)
+
     @Query("DELETE FROM media_items WHERE id = :id")
     suspend fun deleteById(id: String)
 }

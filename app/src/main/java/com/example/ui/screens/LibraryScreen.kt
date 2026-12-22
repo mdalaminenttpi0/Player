@@ -220,6 +220,15 @@ fun LibraryScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isScanningStorage) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .testTag("library_scanning_indicator"),
+                                strokeWidth = 2.dp,
+                                color = SpatialCyan
+                            )
+                        }
                     }
                 } else {
                     Row(
@@ -339,8 +348,8 @@ private fun FolderCard(
     val videoCount = remember(folder.entries) { folder.entries.count { it.mediaType == MediaType.VIDEO } }
     val audioCount = remember(folder.entries) { folder.entries.count { it.mediaType == MediaType.AUDIO } }
     val subtitle = when {
-        folder.id == "action_grant_storage" -> "Allow folder permission to view phone videos & audio"
-        folder.id == "action_add_folder" -> "Link another folder from device storage"
+        folder.id == "action_grant_storage" -> "Grant permission to show all video & audio folders"
+        folder.id == "action_add_folder" -> "Add another storage folder"
         else -> buildList {
             if (videoCount > 0) add("$videoCount videos")
             if (audioCount > 0) add("$audioCount audio")
@@ -464,7 +473,7 @@ private fun FolderMediaItemCard(
                 )
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = entry.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -472,17 +481,35 @@ private fun FolderMediaItemCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val typeLabel = if (entry.mediaType == MediaType.VIDEO) "VIDEO" else "AUDIO"
+                val typeAccent = if (entry.mediaType == MediaType.VIDEO) EmeraldBright else SpatialCyan
                 val info = buildList {
                     add(entry.resolutionLabel)
                     if (entry.durationMs > 0L) add(formatTime(entry.durationMs))
                 }.joinToString(" • ")
-                Text(
-                    text = info,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = typeAccent.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = typeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = typeAccent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = info,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             IconButton(onClick = onDelete) {

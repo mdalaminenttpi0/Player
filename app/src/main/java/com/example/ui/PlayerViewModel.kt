@@ -162,6 +162,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var sleepTimerJob: Job? = null
+    private var enrichMetadataJob: Job? = null
     private var preBoostSpeed: Float = 1.0f
     private var pendingPlayRequest: Pair<MediaEntry, Boolean>? = null
 
@@ -173,10 +174,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _isScanningStorage.value = true
                 runCatching { mediaRepository.scanStorageTrees(folders) }
                 _isScanningStorage.value = false
+                triggerBackgroundMetadataEnrichment()
             }
         }
         startPositionTicker()
         syncSystemVolumeInitial()
+    }
+
+    private fun triggerBackgroundMetadataEnrichment() {
+        enrichMetadataJob?.cancel()
+        enrichMetadataJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching { mediaRepository.enrichPendingLocalMetadata() }
+        }
     }
 
     private fun syncSystemVolumeInitial() {
@@ -778,6 +787,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             preferencesRepository.addStorageFolderUri(treeUri.toString())
             val count = runCatching { mediaRepository.scanSingleTree(treeUri) }.getOrDefault(0)
             _isScanningStorage.value = false
+            if (count > 0) {
+                triggerBackgroundMetadataEnrichment()
+            }
             showToast(
                 if (count > 0) "Synced $count video & audio files from storage"
                 else "Folder linked (no media files found here)"
@@ -795,6 +807,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _isScanningStorage.value = true
             val count = runCatching { mediaRepository.scanStorageTrees(folders) }.getOrDefault(0)
             _isScanningStorage.value = false
+            if (count > 0) {
+                triggerBackgroundMetadataEnrichment()
+            }
             showToast("Scanned device storage: $count files synced")
         }
     }

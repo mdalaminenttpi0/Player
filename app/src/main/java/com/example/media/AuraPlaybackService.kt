@@ -57,7 +57,7 @@ class AuraPlaybackService : MediaSessionService() {
                     .setAudioProcessors(arrayOf(app.spectrumAnalyzerProcessor))
                     .build()
             }
-        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
         val trackSelector = DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
@@ -75,6 +75,7 @@ class AuraPlaybackService : MediaSessionService() {
                 1_500,
                 3_000
             )
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this)

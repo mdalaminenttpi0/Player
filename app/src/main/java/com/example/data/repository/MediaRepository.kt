@@ -36,8 +36,17 @@ class MediaRepository(
     private val eqPresetDao = database.eqPresetDao()
 
     companion object {
-        private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v", "ts", "flv", "wmv")
-        private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "alac", "aiff")
+        private val VIDEO_EXTENSIONS = setOf(
+            "mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v", "ts", "flv", "wmv",
+            "mpeg", "mpg", "m2ts", "mts", "vob"
+        )
+        private val AUDIO_EXTENSIONS = setOf(
+            "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "alac", "aiff",
+            "amr", "3ga", "ac3", "eac3", "dts"
+        )
+        private const val MAX_SCAN_ITEMS = 2500
+        private const val MAX_SCAN_DEPTH = 8
+        private const val SCAN_BATCH_SIZE = 25
     }
 
     val mediaLibraryFlow: Flow<List<MediaEntry>> = combine(
@@ -83,7 +92,8 @@ class MediaRepository(
     }
 
     suspend fun scanSingleTree(treeUri: Uri): Int = withContext(Dispatchers.IO) {
-        val discovered = mutableListOf<MediaEntity>()
+        var discoveredCount = 0
+        val pendingBatch = mutableListOf<MediaEntity>()
         val visited = mutableSetOf<String>()
         val queue = ArrayDeque<Triple<String, Int, String>>()
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
@@ -91,12 +101,20 @@ class MediaRepository(
         val rootFolderName = rootDocId
             .substringAfterLast(':')
             .substringAfterLast('/')
-            .ifBlank { "Phone Storage" }
+            .takeIf { it.isNotBlank() && !it.equals("primary", ignoreCase = true) }
+            ?: "Phone Storage"
         queue.add(Triple(rootDocId, 0, rootFolderName))
 
-        while (queue.isNotEmpty() && discovered.size < 400) {
+        suspend fun flushBatch() {
+            if (pendingBatch.isNotEmpty()) {
+                mediaDao.upsertAll(pendingBatch.toList())
+                pendingBatch.clear()
+            }
+        }
+
+        while (queue.isNotEmpty() && discoveredCount < MAX_SCAN_ITEMS) {
             val (docId, depth, folderName) = queue.removeFirst()
-            if (!visited.add(docId) || depth > 5) continue
+            if (!visited.add(docId) || depth > MAX_SCAN_DEPTH) continue
 
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
             val projection = arrayOf(
@@ -111,7 +129,7 @@ class MediaRepository(
                     val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
 
-                    while (cursor.moveToNext() && discovered.size < 400) {
+                    while (cursor.moveToNext() && discoveredCount < MAX_SCAN_ITEMS) {
                         val childId = if (idIdx >= 0) cursor.getString(idIdx) else null
                         val name = if (nameIdx >= 0) cursor.getString(nameIdx) else "Media File"
                         val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
@@ -119,7 +137,7 @@ class MediaRepository(
 
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                             val safeDirName = name ?: folderName
-                            if (!safeDirName.startsWith(".")) {
+                            if (!safeDirName.startsWith(".") && !safeDirName.equals("Android", ignoreCase = true)) {
                                 queue.add(Triple(childId, depth + 1, safeDirName))
                             }
                             continue
@@ -135,43 +153,64 @@ class MediaRepository(
                         val docUriStr = docUri.toString()
                         val existing = mediaDao.findByUri(docUriStr)
                         if (existing != null) {
-                            discovered.add(
-                                if (existing.artistOrChannel == "Device Storage" && folderName != "Device Storage") {
-                                    existing.copy(artistOrChannel = folderName)
-                                } else existing
-                            )
+                            discoveredCount++
+                            if (existing.artistOrChannel != folderName) {
+                                pendingBatch.add(existing.copy(artistOrChannel = folderName))
+                            }
+                            if (pendingBatch.size >= SCAN_BATCH_SIZE) flushBatch()
                             continue
                         }
 
-                        val meta = extractMetadataQuick(docUri, isVideo)
                         val mediaType = if (isVideo) MediaType.VIDEO else MediaType.AUDIO
                         val stableId = "dev_${docUriStr.hashCode().toUInt()}"
-                        val entry = MediaEntry(
-                            id = stableId,
-                            title = safeName,
-                            uri = docUriStr,
-                            mediaType = mediaType,
-                            sourceType = MediaSourceType.LOCAL,
-                            mimeType = mime ?: if (isVideo) "video/*" else "audio/*",
-                            durationMs = meta.durationMs,
-                            resolutionLabel = meta.resolutionLabel,
-                            audioCodecLabel = if (isVideo) "Device Spatial Multi-Track" else "Device Lossless Audio",
-                            isDolbyAtmos = true,
-                            is4K = meta.is4K,
-                            artistOrChannel = folderName,
-                            queueOrder = -1,
-                            addedAt = System.currentTimeMillis()
+                        val entity = MediaEntity.fromDomain(
+                            MediaEntry(
+                                id = stableId,
+                                title = safeName,
+                                uri = docUriStr,
+                                mediaType = mediaType,
+                                sourceType = MediaSourceType.LOCAL,
+                                mimeType = mime ?: if (isVideo) "video/*" else "audio/*",
+                                durationMs = 0L,
+                                resolutionLabel = if (isVideo) "Video" else "Audio",
+                                audioCodecLabel = if (isVideo) "Device Spatial Multi-Track" else "Device Lossless Audio",
+                                isDolbyAtmos = true,
+                                is4K = false,
+                                artistOrChannel = folderName,
+                                queueOrder = -1,
+                                addedAt = System.currentTimeMillis()
+                            )
                         )
-                        discovered.add(MediaEntity.fromDomain(entry))
+                        pendingBatch.add(entity)
+                        discoveredCount++
+                        if (pendingBatch.size >= SCAN_BATCH_SIZE) flushBatch()
                     }
                 }
             }
+            flushBatch()
         }
+        flushBatch()
 
-        if (discovered.isNotEmpty()) {
-            mediaDao.upsertAll(discovered)
+        discoveredCount
+    }
+
+    suspend fun enrichPendingLocalMetadata(limit: Int = 500): Int = withContext(Dispatchers.IO) {
+        val pending = mediaDao.findUnenrichedLocalMedia(limit)
+        var updatedCount = 0
+        for (entity in pending) {
+            val uri = runCatching { Uri.parse(entity.uri) }.getOrNull() ?: continue
+            val isVideo = entity.mediaType == MediaType.VIDEO.name
+            val meta = extractMetadataQuick(uri, isVideo)
+            val resolvedDuration = if (meta.durationMs > 0L) meta.durationMs else -1L
+            mediaDao.updateMediaMetadata(
+                id = entity.id,
+                durationMs = resolvedDuration,
+                resolutionLabel = meta.resolutionLabel,
+                is4K = meta.is4K
+            )
+            updatedCount++
         }
-        discovered.size
+        updatedCount
     }
 
     private data class QuickMediaMeta(
@@ -206,7 +245,7 @@ class MediaRepository(
             maxOf(width, height) >= 2560 -> "1440p QHD"
             maxOf(width, height) >= 1920 -> "1080p HD"
             height > 0 -> "${height}p"
-            else -> "Device Video"
+            else -> "Video"
         }
         return QuickMediaMeta(durationMs, resLabel, is4K)
     }

@@ -1,18 +1,24 @@
 package com.example.audio
 
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -37,17 +43,34 @@ class SpectrumAnalyzerProcessor : BaseAudioProcessor() {
     val spectrumFlow: StateFlow<AudioSpectrumSnapshot> = _spectrumFlow.asStateFlow()
 
     private val fftSize = 512
-    private val sampleBuffer = FloatArray(fftSize)
-    private var sampleWriteIdx = 0
-    private var leftEnergyAcc = 0f
-    private var rightEnergyAcc = 0f
-    private var energySampleCount = 0
+    private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val isComputingFft = AtomicBoolean(false)
 
+    // Written ONLY by audio thread when !isComputingFft; read ONLY by workerScope while isComputingFft == true
+    private val stagingSamples = FloatArray(fftSize)
+    private var stagingLeftEnergy = 0f
+    private var stagingRightEnergy = 0f
+    private var stagingCount = 0
+    private var stagingSampleRate = 48000
+    private var stagingChannelCount = 2
+    private var lastSampleElapsedMs = 0L
+
+    // Worker-only FFT buffers (zero per-frame allocations on audio thread)
+    private val hannWindow = FloatArray(fftSize) { i ->
+        (0.5 * (1.0 - cos(2.0 * PI * i / (fftSize - 1)))).toFloat()
+    }
     private val real = FloatArray(fftSize)
     private val imag = FloatArray(fftSize)
+    private val magnitudes = FloatArray(fftSize / 2)
     private val smoothed16 = FloatArray(16)
     private val smoothed32 = FloatArray(32)
-    private var lastEmitTimeMs = 0L
+    private val bandStartBins = IntArray(32) { b ->
+        max(1, (fftSize / 2).toDouble().pow(b / 32.0).toInt())
+    }
+    private val bandEndBins = IntArray(32) { b ->
+        val start = max(1, (fftSize / 2).toDouble().pow(b / 32.0).toInt())
+        max(start + 1, (fftSize / 2).toDouble().pow((b + 1) / 32.0).toInt()).coerceAtMost(fftSize / 2)
+    }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         return when (inputAudioFormat.encoding) {
@@ -60,15 +83,23 @@ class SpectrumAnalyzerProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
 
+        // Always copy PCM bytes directly with zero blocking or DSP mutation
+        val nowMs = SystemClock.elapsedRealtime()
+        val shouldTapForVisualizer = !isComputingFft.get() && (nowMs - lastSampleElapsedMs >= 33L)
+        val duplicate = if (shouldTapForVisualizer) {
+            inputBuffer.asReadOnlyBuffer().order(inputBuffer.order())
+        } else null
+
         val outputBuffer = replaceOutputBuffer(remaining)
-        val duplicate = inputBuffer.asReadOnlyBuffer().order(inputBuffer.order())
         outputBuffer.put(inputBuffer)
         outputBuffer.flip()
 
-        analyzePcm(duplicate)
+        if (duplicate != null) {
+            tapSamplesNonBlocking(duplicate, nowMs)
+        }
     }
 
-    private fun analyzePcm(buf: ByteBuffer) {
+    private fun tapSamplesNonBlocking(buf: ByteBuffer, nowMs: Long) {
         val channels = max(1, inputAudioFormat.channelCount)
         val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val bytesPerSample = if (isFloat) 4 else 2
@@ -76,28 +107,53 @@ class SpectrumAnalyzerProcessor : BaseAudioProcessor() {
         val totalFrames = buf.remaining() / frameBytes
         if (totalFrames <= 0) return
 
-        for (frame in 0 until totalFrames) {
-            var mono = 0f
-            for (ch in 0 until channels) {
-                val sample = if (isFloat) {
-                    buf.float.coerceIn(-1f, 1f)
-                } else {
-                    buf.short / 32768f
-                }
-                mono += sample
-                if (ch == 0) leftEnergyAcc += sample * sample
-                if (ch == 1 || channels == 1) rightEnergyAcc += sample * sample
-            }
-            mono /= channels
-            energySampleCount++
+        val stride = max(1, totalFrames / fftSize)
+        var writeIdx = 0
+        var lAcc = 0f
+        var rAcc = 0f
+        var frameIdx = 0
+        val basePos = buf.position()
 
-            sampleBuffer[sampleWriteIdx++] = mono
-            if (sampleWriteIdx >= fftSize) {
-                sampleWriteIdx = 0
-                val now = System.currentTimeMillis()
-                if (now - lastEmitTimeMs >= 24L) {
-                    lastEmitTimeMs = now
+        while (frameIdx < totalFrames && writeIdx < fftSize) {
+            val byteOffset = basePos + frameIdx * frameBytes
+            val lSample = if (isFloat) {
+                buf.getFloat(byteOffset).coerceIn(-1f, 1f)
+            } else {
+                buf.getShort(byteOffset) / 32768f
+            }
+            val rSample = if (channels > 1) {
+                val rOffset = byteOffset + bytesPerSample
+                if (isFloat) {
+                    buf.getFloat(rOffset).coerceIn(-1f, 1f)
+                } else {
+                    buf.getShort(rOffset) / 32768f
+                }
+            } else lSample
+
+            stagingSamples[writeIdx++] = (lSample + rSample) * 0.5f
+            lAcc += lSample * lSample
+            rAcc += rSample * rSample
+            frameIdx += stride
+        }
+
+        if (writeIdx == 0) return
+        while (writeIdx < fftSize) {
+            stagingSamples[writeIdx++] = 0f
+        }
+
+        stagingLeftEnergy = lAcc
+        stagingRightEnergy = rAcc
+        stagingCount = max(1, frameIdx / stride)
+        stagingSampleRate = inputAudioFormat.sampleRate.takeIf { it > 0 } ?: 48000
+        stagingChannelCount = channels
+        lastSampleElapsedMs = nowMs
+
+        if (isComputingFft.compareAndSet(false, true)) {
+            workerScope.launch {
+                try {
                     computeAndEmitSpectrum()
+                } finally {
+                    isComputingFft.set(false)
                 }
             }
         }
@@ -105,30 +161,23 @@ class SpectrumAnalyzerProcessor : BaseAudioProcessor() {
 
     private fun computeAndEmitSpectrum() {
         for (i in 0 until fftSize) {
-            // Hann window for clean spectral peaks
-            val window = (0.5f * (1f - cos(2.0 * PI * i / (fftSize - 1)))).toFloat()
-            real[i] = sampleBuffer[i] * window
+            real[i] = stagingSamples[i] * hannWindow[i]
             imag[i] = 0f
         }
 
         fftInPlace(real, imag)
 
         val half = fftSize / 2
-        val magnitudes = FloatArray(half)
         for (i in 1 until half) {
             val mag = sqrt(real[i] * real[i] + imag[i] * imag[i]) / (fftSize / 4f)
             val db = 20f * log10(max(mag, 1e-5f))
-            // Map [-65dB .. 0dB] -> [0f .. 1f]
             magnitudes[i] = ((db + 65f) / 65f).coerceIn(0f, 1f)
         }
 
-        // Group into 32 logarithmic bands
         val bands32 = FloatArray(32)
         for (b in 0 until 32) {
-            val startBin = max(1, (Math.pow(half.toDouble(), b / 32.0)).toInt())
-            val endBin = max(startBin + 1, (Math.pow(half.toDouble(), (b + 1) / 32.0)).toInt()).coerceAtMost(half)
             var peak = 0f
-            for (k in startBin until endBin) {
+            for (k in bandStartBins[b] until bandEndBins[b]) {
                 if (magnitudes[k] > peak) peak = magnitudes[k]
             }
             smoothed32[b] = smoothed32[b] * 0.55f + peak * 0.45f
@@ -143,19 +192,16 @@ class SpectrumAnalyzerProcessor : BaseAudioProcessor() {
         }
 
         val bass = (bands16[0] + bands16[1] + bands16[2] + bands16[3]) / 4f
-        val mid = (bands16.slice(4..10).sum()) / 7f
-        val treble = (bands16.slice(11..15).sum()) / 5f
+        val mid = (bands16[4] + bands16[5] + bands16[6] + bands16[7] + bands16[8] + bands16[9] + bands16[10]) / 7f
+        val treble = (bands16[11] + bands16[12] + bands16[13] + bands16[14] + bands16[15]) / 5f
 
-        val count = max(1, energySampleCount)
-        val lRms = sqrt(leftEnergyAcc / count).coerceIn(0f, 1f)
-        val rRms = sqrt(rightEnergyAcc / count).coerceIn(0f, 1f)
-        leftEnergyAcc = 0f
-        rightEnergyAcc = 0f
-        energySampleCount = 0
+        val count = max(1, stagingCount)
+        val lRms = sqrt(stagingLeftEnergy / count).coerceIn(0f, 1f)
+        val rRms = sqrt(stagingRightEnergy / count).coerceIn(0f, 1f)
 
         val waveformStep = fftSize / 48
         val wave = List(48) { idx ->
-            sampleBuffer[(idx * waveformStep).coerceIn(0, fftSize - 1)].coerceIn(-1f, 1f)
+            stagingSamples[(idx * waveformStep).coerceIn(0, fftSize - 1)].coerceIn(-1f, 1f)
         }
 
         _spectrumFlow.value = AudioSpectrumSnapshot(
@@ -168,19 +214,17 @@ class SpectrumAnalyzerProcessor : BaseAudioProcessor() {
             leftRms = lRms,
             rightRms = rRms,
             peakLevel = max(lRms, rRms),
-            sampleRateHz = inputAudioFormat.sampleRate.takeIf { it > 0 } ?: 48000,
-            channelCount = inputAudioFormat.channelCount.takeIf { it > 0 } ?: 2
+            sampleRateHz = stagingSampleRate,
+            channelCount = stagingChannelCount
         )
     }
 
     override fun onReset() {
-        sampleBuffer.fill(0f)
         smoothed16.fill(0f)
         smoothed32.fill(0f)
-        sampleWriteIdx = 0
-        leftEnergyAcc = 0f
-        rightEnergyAcc = 0f
-        energySampleCount = 0
+        if (!isComputingFft.get()) {
+            stagingSamples.fill(0f)
+        }
         _spectrumFlow.value = AudioSpectrumSnapshot()
     }
 

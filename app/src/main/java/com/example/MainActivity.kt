@@ -4,8 +4,10 @@ import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Rational
 import androidx.activity.ComponentActivity
@@ -189,7 +191,7 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate(RouteSettings) { launchSingleTop = true }
                             },
                             onGrantStorageFolder = {
-                                storageFolderLauncher.launch(null)
+                                launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
                             }
                         )
                     }
@@ -213,7 +215,7 @@ class MainActivity : ComponentActivity() {
                                 openMediaLauncher.launch(arrayOf("video/*", "audio/*"))
                             },
                             onGrantStorageFolder = {
-                                storageFolderLauncher.launch(null)
+                                launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
                             }
                         )
                     }
@@ -256,6 +258,25 @@ class MainActivity : ComponentActivity() {
         } else {
             viewModel.showToast("Picture-in-Picture requires Android 8+")
         }
+    }
+
+    private fun launchStorageFolderPicker(launch: (Uri?) -> Unit) {
+        val initialUri = initialStorageUri()
+        try {
+            launch(initialUri)
+        } catch (_: Exception) {
+            launch(null)
+        }
+    }
+
+    private fun initialStorageUri(): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        return runCatching {
+            DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:"
+            )
+        }.getOrNull()
     }
 
     private fun openSystemAudioOutputPanel() {

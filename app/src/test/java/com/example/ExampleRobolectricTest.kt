@@ -2,26 +2,45 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSessionService
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.SpatialAudioEngine
+import com.example.audio.SpectrumAnalyzerProcessor
+import com.example.data.local.AuraDatabase
+import com.example.data.model.MediaSourceType
+import com.example.data.model.MediaType
 import com.example.data.model.PlayerPreferences
 import com.example.data.model.ReverbRoomMode
+import com.example.data.repository.MediaRepository
 import com.example.media.AuraDownloadUtil
 import com.example.media.AuraPlaybackService
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,9 +70,29 @@ class ExampleRobolectricTest {
         assertNotNull("Emblem drawable must decode cleanly", decoded)
 
         val engine = SpatialAudioEngine(context)
-        assertTrue("Voice clarity should be enabled by default", engine.state.value.voiceClarityEnabled)
+        assertFalse("Voice clarity contour defaults off for transparent audio", engine.state.value.voiceClarityEnabled)
+        assertEquals("Bass boost must default to 0 to prevent mud", 0, engine.state.value.bassBoost)
+        assertEquals("Virtualizer must default to 0 to prevent watery comb filtering", 0, engine.state.value.virtualizer3D)
+        assertEquals("Loudness enhancer must default to 0 to prevent noise floor pumping", 0, engine.state.value.loudnessGainMb)
         assertEquals("Reverb must default to NONE to avoid noise", ReverbRoomMode.NONE, engine.state.value.reverbMode)
         assertTrue("Auto-rotate must default to true", PlayerPreferences().autoRotateEnabled)
+
+        // Verify SpectrumAnalyzerProcessor performs bit-exact passthrough without mutating audio
+        val analyzer = SpectrumAnalyzerProcessor()
+        analyzer.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+        analyzer.flush()
+        val inputBuf = ByteBuffer.allocateDirect(1024 * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until 2048) {
+            inputBuf.putShort((i % 5000).toShort())
+        }
+        inputBuf.flip()
+        val expectedCopy = ByteArray(inputBuf.remaining())
+        inputBuf.duplicate().get(expectedCopy)
+        analyzer.queueInput(inputBuf)
+        val outBuf = analyzer.getOutput()
+        val actualOut = ByteArray(outBuf.remaining())
+        outBuf.get(actualOut)
+        assertTrue("SpectrumAnalyzerProcessor must pass PCM samples identically", expectedCopy.contentEquals(actualOut))
     }
 
     @Test
@@ -132,5 +171,70 @@ class ExampleRobolectricTest {
         val dm = AuraDownloadUtil.getDownloadManager(app)
         assertNotNull(dm)
         serviceController.destroy()
+    }
+
+    @Test
+    fun `scanSingleTree streams all video and audio folders immediately and enriches in background`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val authority = "com.example.test.docs"
+        val cols = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val fakeProvider = object : ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): Cursor {
+                val cursor = MatrixCursor(cols)
+                val parentDocId = DocumentsContract.getDocumentId(uri)
+                when (parentDocId) {
+                    "primary:" -> {
+                        cursor.addRow(arrayOf("primary:Movies", "Movies", DocumentsContract.Document.MIME_TYPE_DIR))
+                        cursor.addRow(arrayOf("primary:Music", "Music", DocumentsContract.Document.MIME_TYPE_DIR))
+                        cursor.addRow(arrayOf("primary:.hidden", ".hidden", DocumentsContract.Document.MIME_TYPE_DIR))
+                    }
+                    "primary:Movies" -> {
+                        cursor.addRow(arrayOf("primary:Movies/clip.mp4", "clip.mp4", "video/mp4"))
+                        cursor.addRow(arrayOf("primary:Movies/movie.mkv", "movie.mkv", "video/x-matroska"))
+                    }
+                    "primary:Music" -> {
+                        cursor.addRow(arrayOf("primary:Music/song.mp3", "song.mp3", "audio/mpeg"))
+                        cursor.addRow(arrayOf("primary:Music/lossless.flac", "lossless.flac", "audio/flac"))
+                    }
+                }
+                return cursor
+            }
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, fakeProvider)
+
+        val db = Room.inMemoryDatabaseBuilder(context, AuraDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = MediaRepository(context, db)
+            val treeUri = DocumentsContract.buildTreeDocumentUri(authority, "primary:")
+            val count = repo.scanSingleTree(treeUri)
+            assertEquals("Expected 4 discovered media files across Movies and Music", 4, count)
+
+            val items = repo.mediaLibraryFlow.first().filter { it.sourceType == MediaSourceType.LOCAL }
+            assertEquals(4, items.size)
+            assertEquals(2, items.count { it.artistOrChannel == "Movies" && it.mediaType == MediaType.VIDEO })
+            assertEquals(2, items.count { it.artistOrChannel == "Music" && it.mediaType == MediaType.AUDIO })
+
+            val enriched = repo.enrichPendingLocalMetadata()
+            assertEquals(4, enriched)
+        } finally {
+            db.close()
+        }
     }
 }

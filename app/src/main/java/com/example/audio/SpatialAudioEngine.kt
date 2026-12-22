@@ -17,6 +17,7 @@ import com.example.data.model.ReverbRoomMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -25,7 +26,7 @@ data class SpatialHardwareStatus(
     val isSpatializerAvailable: Boolean = false,
     val isSpatializerEnabled: Boolean = false,
     val isHeadTrackerAvailable: Boolean = false,
-    val immersiveLevelLabel: String = "3D DSP Virtualizer"
+    val immersiveLevelLabel: String = "Studio Pure Audio"
 )
 
 data class SpatialAudioState(
@@ -33,16 +34,16 @@ data class SpatialAudioState(
     val activePresetName: String = "Dolby Atmos Cinema",
     val eqEnabled: Boolean = true,
     val bandsDb: List<Float> = EqPresetsCatalog.builtInPresets.first().bandsDb,
-    val bassBoost: Int = 220,         // 0..1000 (clean punch without voice mud)
-    val virtualizer3D: Int = 380,     // 0..1000 (balanced 3D width without center vocal cancellation)
-    val spatialWidth: Float = 0.78f,  // 0f..1f
+    val bassBoost: Int = 0,           // 0..1000 (0 = clean transparent low end)
+    val virtualizer3D: Int = 0,       // 0..1000 (0 = no comb-filter phase coloration)
+    val spatialWidth: Float = 0.75f,  // 0f..1f
     val spatialAzimuthDeg: Float = 0f, // -180f..180f
-    val spatialElevationDeg: Float = 32f, // 0f..90f
+    val spatialElevationDeg: Float = 20f, // 0f..90f
     val reverbMode: ReverbRoomMode = ReverbRoomMode.NONE,
-    val loudnessGainMb: Int = 100,    // 0..1500
+    val loudnessGainMb: Int = 0,      // 0..1500 (0 = zero noise-floor pumping)
     val volumeBoostPercent: Int = 100, // 0..250
     val dolbyAtmosEnabled: Boolean = true,
-    val voiceClarityEnabled: Boolean = true,
+    val voiceClarityEnabled: Boolean = false,
     val speakerChannelsEnabled: List<Boolean> = List(8) { true }, // FL, C, FR, SR, RR, RL, SL, Sub/Atmos
     val hardwareStatus: SpatialHardwareStatus = SpatialHardwareStatus()
 )
@@ -52,6 +53,9 @@ class SpatialAudioEngine(private val context: Context) {
     companion object {
         private const val TAG = "SpatialAudioEngine"
         private const val EQ_BAND_COUNT = 16
+        private const val MAX_SAFE_VIRTUALIZER = 320
+        private const val MAX_SAFE_BASS = 600
+        private const val MAX_SAFE_LOUDNESS_MB = 900
     }
 
     private val _state = MutableStateFlow(SpatialAudioState())
@@ -79,7 +83,7 @@ class SpatialAudioEngine(private val context: Context) {
                     val levelLabel = when {
                         spatializer.immersiveAudioLevel == Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_MULTICHANNEL -> "Dolby Atmos / Multi-Ch"
                         spatializer.immersiveAudioLevel > Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_MULTICHANNEL -> "Atmos Bed + Objects"
-                        else -> "3D Spatial Virtualizer"
+                        else -> "Studio Pure Audio"
                     }
                     SpatialHardwareStatus(
                         isApiSupported = true,
@@ -96,7 +100,7 @@ class SpatialAudioEngine(private val context: Context) {
         } else {
             SpatialHardwareStatus(
                 isApiSupported = false,
-                immersiveLevelLabel = "Aura3D Spatial Engine"
+                immersiveLevelLabel = "Studio Pure Audio"
             )
         }
         _state.value = _state.value.copy(hardwareStatus = status)
@@ -106,64 +110,102 @@ class SpatialAudioEngine(private val context: Context) {
         if (audioSessionId == 0 || audioSessionId == currentSessionId) return
         releaseEffects()
         currentSessionId = audioSessionId
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                // Keep preEq & MBC disabled (false, 0) so unconfigured stages do not pump noise floor.
-                val config = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2,
-                    false, 0,
-                    false, 0,
-                    true, EQ_BAND_COUNT,
-                    true
-                ).build()
-                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, config).apply {
-                    enabled = true
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "DynamicsProcessing init failed, falling back to legacy Equalizer", t)
-                initLegacyEqualizer(audioSessionId)
-            }
-        } else {
-            initLegacyEqualizer(audioSessionId)
-        }
-
-        try {
-            bassBoostEffect = BassBoost(0, audioSessionId).apply { enabled = false }
-        } catch (t: Throwable) {
-            Log.w(TAG, "BassBoost init failed", t)
-        }
-
-        try {
-            @Suppress("DEPRECATION")
-            virtualizerEffect = Virtualizer(0, audioSessionId).apply { enabled = false }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Virtualizer init failed", t)
-        }
-
-        try {
-            presetReverb = PresetReverb(0, audioSessionId).apply { enabled = false }
-        } catch (t: Throwable) {
-            Log.w(TAG, "PresetReverb init failed", t)
-        }
-
-        try {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = false }
-        } catch (t: Throwable) {
-            Log.w(TAG, "LoudnessEnhancer init failed", t)
-        }
-
         applyCurrentParameters()
         refreshHardwareSpatializerStatus()
     }
 
+    private fun ensureEqEffect(): Boolean {
+        val sessionId = currentSessionId
+        if (sessionId == 0) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (dynamicsProcessing == null && legacyEqualizer == null) {
+                try {
+                    // Use VARIANT_FAVOR_TIME_RESOLUTION (IIR time-domain) instead of STFT frequency-domain
+                    // to eliminate watery / bubbling spectral artifacts and CPU spikes.
+                    val config = DynamicsProcessing.Config.Builder(
+                        DynamicsProcessing.VARIANT_FAVOR_TIME_RESOLUTION,
+                        2,
+                        false, 0,
+                        false, 0,
+                        true, EQ_BAND_COUNT,
+                        true
+                    ).build()
+                    dynamicsProcessing = DynamicsProcessing(0, sessionId, config).apply {
+                        enabled = false
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "DynamicsProcessing init failed, falling back to legacy Equalizer", t)
+                    initLegacyEqualizer(sessionId)
+                }
+            }
+            return dynamicsProcessing != null || legacyEqualizer != null
+        } else {
+            if (legacyEqualizer == null) {
+                initLegacyEqualizer(sessionId)
+            }
+            return legacyEqualizer != null
+        }
+    }
+
     private fun initLegacyEqualizer(audioSessionId: Int) {
         try {
-            legacyEqualizer = Equalizer(0, audioSessionId).apply { enabled = true }
+            legacyEqualizer = Equalizer(0, audioSessionId).apply { enabled = false }
         } catch (t: Throwable) {
             Log.w(TAG, "Legacy Equalizer init failed", t)
         }
+    }
+
+    private fun ensureBassBoost(): BassBoost? {
+        val sessionId = currentSessionId
+        if (sessionId == 0) return null
+        if (bassBoostEffect == null) {
+            try {
+                bassBoostEffect = BassBoost(0, sessionId).apply { enabled = false }
+            } catch (t: Throwable) {
+                Log.w(TAG, "BassBoost init failed", t)
+            }
+        }
+        return bassBoostEffect
+    }
+
+    @Suppress("DEPRECATION")
+    private fun ensureVirtualizer(): Virtualizer? {
+        val sessionId = currentSessionId
+        if (sessionId == 0) return null
+        if (virtualizerEffect == null) {
+            try {
+                virtualizerEffect = Virtualizer(0, sessionId).apply { enabled = false }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Virtualizer init failed", t)
+            }
+        }
+        return virtualizerEffect
+    }
+
+    private fun ensurePresetReverb(): PresetReverb? {
+        val sessionId = currentSessionId
+        if (sessionId == 0) return null
+        if (presetReverb == null) {
+            try {
+                presetReverb = PresetReverb(0, sessionId).apply { enabled = false }
+            } catch (t: Throwable) {
+                Log.w(TAG, "PresetReverb init failed", t)
+            }
+        }
+        return presetReverb
+    }
+
+    private fun ensureLoudnessEnhancer(): LoudnessEnhancer? {
+        val sessionId = currentSessionId
+        if (sessionId == 0) return null
+        if (loudnessEnhancer == null) {
+            try {
+                loudnessEnhancer = LoudnessEnhancer(sessionId).apply { enabled = false }
+            } catch (t: Throwable) {
+                Log.w(TAG, "LoudnessEnhancer init failed", t)
+            }
+        }
+        return loudnessEnhancer
     }
 
     fun applyPreset(preset: EqPreset) {
@@ -174,13 +216,13 @@ class SpatialAudioEngine(private val context: Context) {
             bandsDb = preset.bandsDb.take(EQ_BAND_COUNT).let {
                 if (it.size == EQ_BAND_COUNT) it else it + List(EQ_BAND_COUNT - it.size) { 0f }
             },
-            bassBoost = preset.bassBoost.coerceIn(0, 750),
-            virtualizer3D = preset.virtualizer3D.coerceIn(0, 800),
+            bassBoost = preset.bassBoost.coerceIn(0, MAX_SAFE_BASS),
+            virtualizer3D = preset.virtualizer3D.coerceIn(0, MAX_SAFE_VIRTUALIZER),
             spatialWidth = preset.spatialWidth,
             spatialAzimuthDeg = preset.spatialAzimuthDeg,
             spatialElevationDeg = preset.spatialElevationDeg,
             reverbMode = preset.reverbMode,
-            loudnessGainMb = preset.loudnessGainMb.coerceIn(0, 500),
+            loudnessGainMb = preset.loudnessGainMb.coerceIn(0, 450),
             dolbyAtmosEnabled = preset.dolbyAtmosEnabled
         )
         applyCurrentParameters()
@@ -198,7 +240,7 @@ class SpatialAudioEngine(private val context: Context) {
 
     fun updateBand(index: Int, gainDb: Float) {
         if (index !in 0 until EQ_BAND_COUNT) return
-        val clamped = gainDb.coerceIn(-15f, 15f)
+        val clamped = gainDb.coerceIn(-12f, 12f)
         val updated = _state.value.bandsDb.toMutableList()
         updated[index] = clamped
         _state.value = _state.value.copy(
@@ -210,6 +252,10 @@ class SpatialAudioEngine(private val context: Context) {
     }
 
     fun resetFlat() {
+        _state.value = _state.value.copy(
+            voiceClarityEnabled = false,
+            speakerChannelsEnabled = List(8) { true }
+        )
         applyPreset(EqPresetsCatalog.builtInPresets.first { it.id == "flat_reference" })
     }
 
@@ -260,8 +306,8 @@ class SpatialAudioEngine(private val context: Context) {
         _state.value = _state.value.copy(
             speakerChannelsEnabled = List(8) { true },
             spatialAzimuthDeg = 0f,
-            spatialElevationDeg = 32f,
-            spatialWidth = 0.78f
+            spatialElevationDeg = 20f,
+            spatialWidth = 0.75f
         )
         applyCurrentParameters()
     }
@@ -275,156 +321,176 @@ class SpatialAudioEngine(private val context: Context) {
         val surroundActiveCount = listOf(3, 4, 5, 6).count { speakers.getOrElse(it) { true } }
         val subAtmosActive = speakers.getOrElse(7) { true }
 
-        // Apply 16-band EQ + Clear Voice dialogue boost + Spatial shaping via DynamicsProcessing (API 28+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            dynamicsProcessing?.let { dp ->
-                try {
-                    dp.enabled = true
-                    dp.setInputGainAllChannelsTo(-1.5f) // Clean headroom to prevent digital clipping/noise
+        val hasNonFlatEq = current.eqEnabled && current.bandsDb.any { abs(it) > 0.15f }
+        val hasSpeakerOrPanMod = abs(current.spatialAzimuthDeg) > 1f || speakers.any { !it }
+        val needsEqStage = hasNonFlatEq || current.voiceClarityEnabled || hasSpeakerOrPanMod
 
-                    val eq = DynamicsProcessing.Eq(true, true, EQ_BAND_COUNT)
-                    val azimuthRad = Math.toRadians(current.spatialAzimuthDeg.toDouble())
-                    val elevationFactor = (current.spatialElevationDeg / 90f)
-                    val leftBias = (-sin(azimuthRad) * 2.0).toFloat() + (leftActiveCount - 3) * 1.2f
-                    val rightBias = (sin(azimuthRad) * 2.0).toFloat() + (rightActiveCount - 3) * 1.2f
-                    val frontPresence = (cos(azimuthRad) * 1.5).toFloat() + if (centerActive) 0f else -2.5f
+        if (needsEqStage && ensureEqEffect()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                dynamicsProcessing?.let { dp ->
+                    try {
+                        val eq = DynamicsProcessing.Eq(true, true, EQ_BAND_COUNT)
+                        val azimuthRad = Math.toRadians(current.spatialAzimuthDeg.toDouble())
+                        val leftBias = (-sin(azimuthRad) * 1.5).toFloat() + (leftActiveCount - 3) * 1.0f
+                        val rightBias = (sin(azimuthRad) * 1.5).toFloat() + (rightActiveCount - 3) * 1.0f
+                        val frontPresence = (cos(azimuthRad) * 1.0).toFloat() + if (centerActive) 0f else -2.0f
 
-                    // Dedicated speech clarity contour: trims sub-62Hz rumble and lifts 630Hz..4kHz vocal range
-                    val voiceContourDb = floatArrayOf(
-                        -2.0f, -1.5f, -0.5f, 0.0f, 1.0f, 2.2f, 3.2f, 3.8f,
-                        3.8f, 3.2f, 2.0f, 1.0f, 0.5f, 0.0f, -0.5f, -1.0f
-                    )
+                        // Gentle speech clarity shelf (no harsh 2kHz radio spike)
+                        val voiceContourDb = floatArrayOf(
+                            -1.5f, -1.0f, -0.3f, 0.0f, 0.5f, 1.2f, 1.8f, 2.0f,
+                            2.0f, 1.6f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f
+                        )
 
-                    val freqs = EqPresetsCatalog.bandFrequenciesHz
-                    for (channel in 0..1) {
-                        val channelPanDb = if (channel == 0) leftBias else rightBias
-                        for (band in 0 until EQ_BAND_COUNT) {
-                            val baseGain = if (current.eqEnabled) current.bandsDb[band] else 0f
-                            val voiceGain = if (current.voiceClarityEnabled) voiceContourDb[band] else 0f
-                            val heightAirBoost = if (current.dolbyAtmosEnabled && subAtmosActive && band >= 10) {
-                                elevationFactor * 1.2f
-                            } else 0f
-                            val presenceBoost = if (band in 6..9) frontPresence * 0.6f else 0f
-                            val totalGain = (baseGain + voiceGain + channelPanDb * 0.35f + heightAirBoost + presenceBoost)
-                                .coerceIn(-15f, 15f)
-                            val cutoff = if (band == EQ_BAND_COUNT - 1) 22000f else {
-                                (freqs[band] + freqs[band + 1]) * 0.5f
+                        val freqs = EqPresetsCatalog.bandFrequenciesHz
+                        var maxPositiveGain = 0f
+                        for (channel in 0..1) {
+                            val channelPanDb = if (channel == 0) leftBias else rightBias
+                            for (band in 0 until EQ_BAND_COUNT) {
+                                val baseGain = if (current.eqEnabled) current.bandsDb[band] else 0f
+                                val voiceGain = if (current.voiceClarityEnabled) voiceContourDb[band] else 0f
+                                val presenceBoost = if (band in 6..9 && hasSpeakerOrPanMod) frontPresence * 0.5f else 0f
+                                val totalGain = (baseGain + voiceGain + channelPanDb * 0.3f + presenceBoost)
+                                    .coerceIn(-12f, 12f)
+                                if (totalGain > maxPositiveGain) maxPositiveGain = totalGain
+                                val cutoff = if (band == EQ_BAND_COUNT - 1) 22000f else {
+                                    (freqs[band] + freqs[band + 1]) * 0.5f
+                                }
+                                eq.getBand(band).apply {
+                                    isEnabled = abs(totalGain) > 0.1f
+                                    cutoffFrequency = cutoff
+                                    gain = totalGain
+                                }
                             }
-                            eq.getBand(band).apply {
-                                isEnabled = true
-                                cutoffFrequency = cutoff
-                                gain = totalGain
-                            }
+                            dp.setPostEqByChannelIndex(channel, eq)
                         }
-                        dp.setPostEqByChannelIndex(channel, eq)
-                    }
 
-                    // Transparent soft-knee limiter prevents distortion/hiss during high-gain peaks
-                    val limiter = DynamicsProcessing.Limiter(
-                        true,
-                        true,
-                        0,
-                        1f,
-                        100f,
-                        4.0f,
-                        -1.0f,
-                        0f
-                    )
-                    dp.setLimiterAllChannelsTo(limiter)
+                        val headroomDb = -(maxPositiveGain * 0.45f).coerceIn(0f, 4.5f)
+                        dp.setInputGainAllChannelsTo(headroomDb)
+
+                        val limiter = DynamicsProcessing.Limiter(
+                            true,
+                            maxPositiveGain > 2.5f,
+                            0,
+                            10f,
+                            200f,
+                            2.5f,
+                            -0.5f,
+                            0f
+                        )
+                        dp.setLimiterAllChannelsTo(limiter)
+                        dp.enabled = true
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error applying DynamicsProcessing bands", e)
+                    }
+                }
+            }
+
+            legacyEqualizer?.let { eq ->
+                try {
+                    eq.enabled = true
+                    val numBands = eq.numberOfBands.toInt()
+                    val range = eq.bandLevelRange
+                    val minMb = range[0].toFloat()
+                    val maxMb = range[1].toFloat()
+                    for (b in 0 until numBands) {
+                        val mappedIdx = ((b.toFloat() / numBands) * EQ_BAND_COUNT).toInt()
+                            .coerceIn(0, EQ_BAND_COUNT - 1)
+                        val voiceBoost = if (current.voiceClarityEnabled && mappedIdx in 6..9) 1.8f else 0f
+                        val db = (if (current.eqEnabled) current.bandsDb[mappedIdx] else 0f) + voiceBoost
+                        val mb = (db * 100f).coerceIn(minMb, maxMb).toInt().toShort()
+                        eq.setBandLevel(b.toShort(), mb)
+                    }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Error applying DynamicsProcessing bands", e)
+                    Log.w(TAG, "Legacy equalizer apply failed", e)
                 }
             }
-        }
-
-        // Legacy Equalizer fallback (API 24-27)
-        legacyEqualizer?.let { eq ->
+        } else {
+            // Pure transparent bypass when flat
             try {
-                eq.enabled = current.eqEnabled || current.voiceClarityEnabled
-                val numBands = eq.numberOfBands.toInt()
-                val range = eq.bandLevelRange
-                val minMb = range[0].toFloat()
-                val maxMb = range[1].toFloat()
-                for (b in 0 until numBands) {
-                    val mappedIdx = ((b.toFloat() / numBands) * EQ_BAND_COUNT).toInt()
-                        .coerceIn(0, EQ_BAND_COUNT - 1)
-                    val voiceBoost = if (current.voiceClarityEnabled && mappedIdx in 5..9) 3.0f else 0f
-                    val db = (if (current.eqEnabled) current.bandsDb[mappedIdx] else 0f) + voiceBoost
-                    val mb = (db * 100f).coerceIn(minMb, maxMb).toInt().toShort()
-                    eq.setBandLevel(b.toShort(), mb)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    dynamicsProcessing?.enabled = false
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Legacy equalizer apply failed", e)
-            }
+            } catch (_: Exception) {}
+            try {
+                legacyEqualizer?.enabled = false
+            } catch (_: Exception) {}
         }
 
-        // Bass Boost — disable completely when 0 or when Voice Clarity trims rumble
-        bassBoostEffect?.let { bb ->
-            try {
-                if (bb.strengthSupported) {
-                    val rawBass = if (subAtmosActive) current.bassBoost else (current.bassBoost * 0.35f).toInt()
-                    val effectiveBass = if (current.voiceClarityEnabled) {
-                        rawBass.coerceAtMost(450)
-                    } else rawBass
-                    bb.enabled = effectiveBass > 0
-                    if (effectiveBass > 0) {
+        // Bass Boost — lazy-attached, strictly disabled when 0
+        val rawBass = if (subAtmosActive) current.bassBoost else (current.bassBoost * 0.35f).toInt()
+        val effectiveBass = if (current.voiceClarityEnabled) {
+            rawBass.coerceAtMost(350)
+        } else rawBass.coerceAtMost(MAX_SAFE_BASS)
+
+        if (effectiveBass > 0) {
+            ensureBassBoost()?.let { bb ->
+                try {
+                    if (bb.strengthSupported) {
                         bb.setStrength(effectiveBass.coerceIn(0, 1000).toShort())
+                        bb.enabled = true
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "BassBoost apply failed", e)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "BassBoost apply failed", e)
             }
+        } else {
+            try { bassBoostEffect?.enabled = false } catch (_: Exception) {}
         }
 
-        // 3D Virtualizer — moderated when Voice Clarity is active so center speech stays clear and loud
-        virtualizerEffect?.let { virt ->
-            try {
-                @Suppress("DEPRECATION")
-                if (virt.strengthSupported) {
-                    val surroundScale = (surroundActiveCount / 4f).coerceIn(0.15f, 1f)
-                    val centerProtectCap = if (current.voiceClarityEnabled) 460 else 850
-                    val effectiveStrength = if (current.dolbyAtmosEnabled) {
-                        (current.virtualizer3D * current.spatialWidth * surroundScale)
-                            .toInt()
-                            .coerceIn(0, centerProtectCap)
-                    } else 0
-                    virt.enabled = effectiveStrength > 0
-                    if (effectiveStrength > 0) {
+        // 3D Virtualizer — lazy-attached and strictly disabled unless user sets virtualizer3D > 0
+        val surroundScale = (surroundActiveCount / 4f).coerceIn(0.2f, 1f)
+        val effectiveVirt = if (current.dolbyAtmosEnabled && current.virtualizer3D > 0) {
+            (current.virtualizer3D * current.spatialWidth * surroundScale)
+                .toInt()
+                .coerceIn(0, MAX_SAFE_VIRTUALIZER)
+        } else 0
+
+        if (effectiveVirt > 0) {
+            ensureVirtualizer()?.let { virt ->
+                try {
+                    @Suppress("DEPRECATION")
+                    if (virt.strengthSupported) {
                         @Suppress("DEPRECATION")
-                        virt.setStrength(effectiveStrength.toShort())
+                        virt.setStrength(effectiveVirt.toShort())
+                        virt.enabled = true
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Virtualizer apply failed", e)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Virtualizer apply failed", e)
             }
+        } else {
+            try { virtualizerEffect?.enabled = false } catch (_: Exception) {}
         }
 
-        // Reverb — strictly disabled unless user explicitly picks a non-NONE room mode (avoids hollow echo & noise)
-        presetReverb?.let { rev ->
-            try {
-                val useReverb = current.dolbyAtmosEnabled && current.reverbMode != ReverbRoomMode.NONE
-                rev.enabled = useReverb
-                if (useReverb) {
+        // Reverb — lazy-attached and strictly disabled when NONE
+        val useReverb = current.dolbyAtmosEnabled && current.reverbMode != ReverbRoomMode.NONE
+        if (useReverb) {
+            ensurePresetReverb()?.let { rev ->
+                try {
                     rev.preset = current.reverbMode.presetId
+                    rev.enabled = true
+                } catch (e: Exception) {
+                    Log.w(TAG, "PresetReverb apply failed", e)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "PresetReverb apply failed", e)
             }
+        } else {
+            try { presetReverb?.enabled = false } catch (_: Exception) {}
         }
 
-        // Loudness Enhancer — gentle dialogue-safe gain cap to prevent white-noise floor pumping
-        loudnessEnhancer?.let { le ->
-            try {
-                val boostExtraMb = ((current.volumeBoostPercent - 100).coerceAtLeast(0)) * 7
-                val voiceLiftMb = if (current.voiceClarityEnabled) 150 else 0
-                val totalGainMb = (current.loudnessGainMb + boostExtraMb + voiceLiftMb).coerceIn(0, 1200)
-                le.enabled = totalGainMb > 0
-                if (totalGainMb > 0) {
+        // Loudness Enhancer — lazy-attached ONLY when user explicitly boosts volume > 100% or selects preset gain
+        val boostExtraMb = ((current.volumeBoostPercent - 100).coerceAtLeast(0)) * 5
+        val totalGainMb = (current.loudnessGainMb + boostExtraMb).coerceIn(0, MAX_SAFE_LOUDNESS_MB)
+        if (totalGainMb > 0) {
+            ensureLoudnessEnhancer()?.let { le ->
+                try {
                     le.setTargetGain(totalGainMb)
+                    le.enabled = true
+                } catch (e: Exception) {
+                    Log.w(TAG, "LoudnessEnhancer apply failed", e)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "LoudnessEnhancer apply failed", e)
             }
+        } else {
+            try { loudnessEnhancer?.enabled = false } catch (_: Exception) {}
         }
     }
 
