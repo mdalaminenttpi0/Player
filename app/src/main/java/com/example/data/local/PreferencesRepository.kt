@@ -39,6 +39,15 @@ class PreferencesRepository(private val context: Context) {
         val SPATIAL_AUDIO_ENABLED = booleanPreferencesKey("spatial_audio_enabled")
         val DOLBY_ATMOS_ENABLED = booleanPreferencesKey("dolby_atmos_enabled")
         val DECODER_MODE = stringPreferencesKey("decoder_mode")
+        val AUDIO_DECODER_MODE = stringPreferencesKey("audio_decoder_mode")
+        val ENHANCER_AI_UPSCALE = floatPreferencesKey("enhancer_ai_upscale")
+        val ENHANCER_SHARPNESS = floatPreferencesKey("enhancer_sharpness")
+        val ENHANCER_NOISE_REDUCTION = floatPreferencesKey("enhancer_noise_reduction")
+        val ENHANCER_HDR_BOOST = floatPreferencesKey("enhancer_hdr_boost")
+        val ENHANCER_MEMC_LEVEL = floatPreferencesKey("enhancer_memc_level")
+        val ENHANCER_CONTRAST = floatPreferencesKey("enhancer_contrast")
+        val ENHANCER_SATURATION = floatPreferencesKey("enhancer_saturation")
+        val ENHANCER_BRIGHTNESS_SHIFT = floatPreferencesKey("enhancer_brightness_shift")
         val SHOW_SCREENSHOT_BTN = booleanPreferencesKey("show_screenshot_btn")
         val AUTO_ROTATE_ENABLED = booleanPreferencesKey("auto_rotate_enabled")
         val SHOW_TIME_BATTERY = booleanPreferencesKey("show_time_battery")
@@ -67,84 +76,59 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data.map { prefs ->
-        PlayerPreferences(
-            rememberSpeed = prefs[Keys.REMEMBER_SPEED] ?: false,
-            defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
-            longPressSpeedUp = prefs[Keys.LONG_PRESS_SPEED_UP] ?: true,
-            longPressSpeedMultiplier = prefs[Keys.LONG_PRESS_MULTIPLIER] ?: 4.0f,
-            longPressVibration = prefs[Keys.LONG_PRESS_VIBRATION] ?: true,
-            rememberRatio = prefs[Keys.REMEMBER_RATIO] ?: false,
-            defaultRatio = prefs[Keys.DEFAULT_RATIO]?.let {
-                runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
-            } ?: AspectRatioMode.FIT,
-            tapRatioDirectSwitch = prefs[Keys.TAP_RATIO_DIRECT] ?: false,
-            visualEnhancerApplyToAll = prefs[Keys.VISUAL_APPLY_ALL] ?: true,
-            activeVisualPreset = prefs[Keys.ACTIVE_VISUAL_PRESET]?.let {
-                runCatching { VisualEnhancerPreset.valueOf(it) }.getOrNull()
-            } ?: VisualEnhancerPreset.ORIGINAL,
-            activeVisualizerTheme = prefs[Keys.ACTIVE_VISUALIZER_THEME]?.let {
-                runCatching { VisualizerTheme.valueOf(it) }.getOrNull()
-            } ?: VisualizerTheme.VINYL_TURNTABLE_3D,
-            activeEqPresetId = prefs[Keys.ACTIVE_EQ_PRESET_ID] ?: "dolby_atmos_cinema",
-            spatialAudioEnabled = prefs[Keys.SPATIAL_AUDIO_ENABLED] ?: true,
-            dolbyAtmosEnabled = prefs[Keys.DOLBY_ATMOS_ENABLED] ?: true,
-            decoderMode = prefs[Keys.DECODER_MODE]?.let {
-                runCatching { DecoderMode.valueOf(it) }.getOrNull()
-            } ?: DecoderMode.HARDWARE,
-            showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
-            autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true,
-            showTimeBatteryOverlay = prefs[Keys.SHOW_TIME_BATTERY] ?: true,
-            timeBatteryPosition = prefs[Keys.TIME_BATTERY_POSITION]?.let {
-                runCatching { StatusOverlayPosition.valueOf(it) }.getOrNull()
-            } ?: StatusOverlayPosition.TOP,
-            subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE_SP] ?: 18f).coerceIn(12f, 40f),
-            subtitleColor = prefs[Keys.SUBTITLE_COLOR]?.let {
-                runCatching { SubtitleColorPreset.valueOf(it) }.getOrNull()
-            } ?: SubtitleColorPreset.WHITE,
-            subtitleBackgroundEnabled = prefs[Keys.SUBTITLE_BG_ENABLED] ?: true
-        )
-    }
+    private fun readPreferences(prefs: Preferences): PlayerPreferences = PlayerPreferences(
+        rememberSpeed = prefs[Keys.REMEMBER_SPEED] ?: false,
+        defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
+        longPressSpeedUp = prefs[Keys.LONG_PRESS_SPEED_UP] ?: true,
+        longPressSpeedMultiplier = prefs[Keys.LONG_PRESS_MULTIPLIER] ?: 4.0f,
+        longPressVibration = prefs[Keys.LONG_PRESS_VIBRATION] ?: true,
+        rememberRatio = prefs[Keys.REMEMBER_RATIO] ?: false,
+        defaultRatio = prefs[Keys.DEFAULT_RATIO]?.let {
+            runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
+        } ?: AspectRatioMode.FIT,
+        tapRatioDirectSwitch = prefs[Keys.TAP_RATIO_DIRECT] ?: false,
+        visualEnhancerApplyToAll = prefs[Keys.VISUAL_APPLY_ALL] ?: true,
+        activeVisualPreset = prefs[Keys.ACTIVE_VISUAL_PRESET]?.let {
+            runCatching { VisualEnhancerPreset.valueOf(it) }.getOrNull()
+        } ?: VisualEnhancerPreset.ORIGINAL,
+        enhancerAiUpscale = (prefs[Keys.ENHANCER_AI_UPSCALE] ?: 0f).coerceIn(0f, 1f),
+        enhancerSharpness = (prefs[Keys.ENHANCER_SHARPNESS] ?: 0f).coerceIn(0f, 1f),
+        enhancerNoiseReduction = (prefs[Keys.ENHANCER_NOISE_REDUCTION] ?: 0f).coerceIn(0f, 1f),
+        enhancerHdrBoost = (prefs[Keys.ENHANCER_HDR_BOOST] ?: 0f).coerceIn(0f, 1f),
+        enhancerMemcLevel = (prefs[Keys.ENHANCER_MEMC_LEVEL] ?: 0f).coerceIn(0f, 1f),
+        enhancerContrast = (prefs[Keys.ENHANCER_CONTRAST] ?: 1.0f).coerceIn(0.6f, 1.6f),
+        enhancerSaturation = (prefs[Keys.ENHANCER_SATURATION] ?: 1.0f).coerceIn(0f, 1.8f),
+        enhancerBrightnessShift = (prefs[Keys.ENHANCER_BRIGHTNESS_SHIFT] ?: 0f).coerceIn(-40f, 40f),
+        activeVisualizerTheme = prefs[Keys.ACTIVE_VISUALIZER_THEME]?.let {
+            runCatching { VisualizerTheme.valueOf(it) }.getOrNull()
+        } ?: VisualizerTheme.VINYL_TURNTABLE_3D,
+        activeEqPresetId = prefs[Keys.ACTIVE_EQ_PRESET_ID] ?: "dolby_atmos_cinema",
+        spatialAudioEnabled = prefs[Keys.SPATIAL_AUDIO_ENABLED] ?: true,
+        dolbyAtmosEnabled = prefs[Keys.DOLBY_ATMOS_ENABLED] ?: true,
+        decoderMode = prefs[Keys.DECODER_MODE]?.let {
+            runCatching { DecoderMode.valueOf(it) }.getOrNull()
+        } ?: DecoderMode.HW_PLUS,
+        audioDecoderMode = prefs[Keys.AUDIO_DECODER_MODE]?.let {
+            runCatching { DecoderMode.valueOf(it) }.getOrNull()
+        } ?: DecoderMode.HW_PLUS,
+        showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
+        autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true,
+        showTimeBatteryOverlay = prefs[Keys.SHOW_TIME_BATTERY] ?: true,
+        timeBatteryPosition = prefs[Keys.TIME_BATTERY_POSITION]?.let {
+            runCatching { StatusOverlayPosition.valueOf(it) }.getOrNull()
+        } ?: StatusOverlayPosition.TOP,
+        subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE_SP] ?: 18f).coerceIn(12f, 40f),
+        subtitleColor = prefs[Keys.SUBTITLE_COLOR]?.let {
+            runCatching { SubtitleColorPreset.valueOf(it) }.getOrNull()
+        } ?: SubtitleColorPreset.WHITE,
+        subtitleBackgroundEnabled = prefs[Keys.SUBTITLE_BG_ENABLED] ?: true
+    )
+
+    val preferencesFlow: Flow<PlayerPreferences> = context.dataStore.data.map(::readPreferences)
 
     suspend fun update(transform: (PlayerPreferences) -> PlayerPreferences) {
         context.dataStore.edit { prefs ->
-            val current = PlayerPreferences(
-                rememberSpeed = prefs[Keys.REMEMBER_SPEED] ?: false,
-                defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
-                longPressSpeedUp = prefs[Keys.LONG_PRESS_SPEED_UP] ?: true,
-                longPressSpeedMultiplier = prefs[Keys.LONG_PRESS_MULTIPLIER] ?: 4.0f,
-                longPressVibration = prefs[Keys.LONG_PRESS_VIBRATION] ?: true,
-                rememberRatio = prefs[Keys.REMEMBER_RATIO] ?: false,
-                defaultRatio = prefs[Keys.DEFAULT_RATIO]?.let {
-                    runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
-                } ?: AspectRatioMode.FIT,
-                tapRatioDirectSwitch = prefs[Keys.TAP_RATIO_DIRECT] ?: false,
-                visualEnhancerApplyToAll = prefs[Keys.VISUAL_APPLY_ALL] ?: true,
-                activeVisualPreset = prefs[Keys.ACTIVE_VISUAL_PRESET]?.let {
-                    runCatching { VisualEnhancerPreset.valueOf(it) }.getOrNull()
-                } ?: VisualEnhancerPreset.ORIGINAL,
-                activeVisualizerTheme = prefs[Keys.ACTIVE_VISUALIZER_THEME]?.let {
-                    runCatching { VisualizerTheme.valueOf(it) }.getOrNull()
-                } ?: VisualizerTheme.VINYL_TURNTABLE_3D,
-                activeEqPresetId = prefs[Keys.ACTIVE_EQ_PRESET_ID] ?: "dolby_atmos_cinema",
-                spatialAudioEnabled = prefs[Keys.SPATIAL_AUDIO_ENABLED] ?: true,
-                dolbyAtmosEnabled = prefs[Keys.DOLBY_ATMOS_ENABLED] ?: true,
-                decoderMode = prefs[Keys.DECODER_MODE]?.let {
-                    runCatching { DecoderMode.valueOf(it) }.getOrNull()
-                } ?: DecoderMode.HARDWARE,
-                showScreenshotButton = prefs[Keys.SHOW_SCREENSHOT_BTN] ?: true,
-                autoRotateEnabled = prefs[Keys.AUTO_ROTATE_ENABLED] ?: true,
-                showTimeBatteryOverlay = prefs[Keys.SHOW_TIME_BATTERY] ?: true,
-                timeBatteryPosition = prefs[Keys.TIME_BATTERY_POSITION]?.let {
-                    runCatching { StatusOverlayPosition.valueOf(it) }.getOrNull()
-                } ?: StatusOverlayPosition.TOP,
-                subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE_SP] ?: 18f).coerceIn(12f, 40f),
-                subtitleColor = prefs[Keys.SUBTITLE_COLOR]?.let {
-                    runCatching { SubtitleColorPreset.valueOf(it) }.getOrNull()
-                } ?: SubtitleColorPreset.WHITE,
-                subtitleBackgroundEnabled = prefs[Keys.SUBTITLE_BG_ENABLED] ?: true
-            )
-            val next = transform(current)
+            val next = transform(readPreferences(prefs))
             prefs[Keys.REMEMBER_SPEED] = next.rememberSpeed
             prefs[Keys.DEFAULT_SPEED] = next.defaultSpeed
             prefs[Keys.LONG_PRESS_SPEED_UP] = next.longPressSpeedUp
@@ -155,11 +139,20 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.TAP_RATIO_DIRECT] = next.tapRatioDirectSwitch
             prefs[Keys.VISUAL_APPLY_ALL] = next.visualEnhancerApplyToAll
             prefs[Keys.ACTIVE_VISUAL_PRESET] = next.activeVisualPreset.name
+            prefs[Keys.ENHANCER_AI_UPSCALE] = next.enhancerAiUpscale.coerceIn(0f, 1f)
+            prefs[Keys.ENHANCER_SHARPNESS] = next.enhancerSharpness.coerceIn(0f, 1f)
+            prefs[Keys.ENHANCER_NOISE_REDUCTION] = next.enhancerNoiseReduction.coerceIn(0f, 1f)
+            prefs[Keys.ENHANCER_HDR_BOOST] = next.enhancerHdrBoost.coerceIn(0f, 1f)
+            prefs[Keys.ENHANCER_MEMC_LEVEL] = next.enhancerMemcLevel.coerceIn(0f, 1f)
+            prefs[Keys.ENHANCER_CONTRAST] = next.enhancerContrast.coerceIn(0.6f, 1.6f)
+            prefs[Keys.ENHANCER_SATURATION] = next.enhancerSaturation.coerceIn(0f, 1.8f)
+            prefs[Keys.ENHANCER_BRIGHTNESS_SHIFT] = next.enhancerBrightnessShift.coerceIn(-40f, 40f)
             prefs[Keys.ACTIVE_VISUALIZER_THEME] = next.activeVisualizerTheme.name
             prefs[Keys.ACTIVE_EQ_PRESET_ID] = next.activeEqPresetId
             prefs[Keys.SPATIAL_AUDIO_ENABLED] = next.spatialAudioEnabled
             prefs[Keys.DOLBY_ATMOS_ENABLED] = next.dolbyAtmosEnabled
             prefs[Keys.DECODER_MODE] = next.decoderMode.name
+            prefs[Keys.AUDIO_DECODER_MODE] = next.audioDecoderMode.name
             prefs[Keys.SHOW_SCREENSHOT_BTN] = next.showScreenshotButton
             prefs[Keys.AUTO_ROTATE_ENABLED] = next.autoRotateEnabled
             prefs[Keys.SHOW_TIME_BATTERY] = next.showTimeBatteryOverlay

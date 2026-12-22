@@ -30,4 +30,5 @@
     <string name="cd_screenshot">Capture frame</string>
     <string name="cd_audio_mode">Switch to 3D audio turntable mode</string>
     <string name="cd_cast">Audio output and cast</string>
+    <string name="cd_audio_tracks">Audio tracks</string>
 </resources>

@@ -52,16 +52,54 @@ enum class VisualEnhancerPreset(
     val saturation: Float,
     val brightness: Float,
     val warmth: Float,
-    val tintCyan: Float
+    val tintCyan: Float,
+    val aiUpscale: Float = 0f,
+    val sharpness: Float = 0f,
+    val noiseReduction: Float = 0f,
+    val hdrBoost: Float = 0f,
+    val memcLevel: Float = 0f
 ) {
-    ORIGINAL("Original", "Source mastering", 1.0f, 1.0f, 0.0f, 0.0f, 0.0f),
-    HDR("HDR", "Dynamic tone curve", 1.24f, 1.22f, 4f, 4f, 0f),
-    CLEAR("Clear", "Crisp clarity", 1.14f, 1.10f, 6f, 0f, 4f),
-    ULTRA_CLEAR("Ultra Clear", "4K micro-contrast", 1.30f, 1.28f, 3f, 2f, 6f),
-    ARCTIC_BLUE("Arctic Blue", "Cool slate grade", 1.16f, 1.05f, 2f, -12f, 18f),
-    WARM_GLOW("Warm Glow", "Golden sunset", 1.12f, 1.20f, 4f, 22f, -6f),
-    CINEMATIC("Cinematic", "Film LUT curve", 1.22f, 0.92f, -4f, 12f, 4f),
-    DOLBY_VISION_3D("Dolby Vision", "Deep OLED contrast", 1.35f, 1.32f, -2f, 6f, 8f)
+    ORIGINAL("Original", "Source bypass", 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0f, 0f, 0f, 0f, 0f),
+    AI_UPSCALE("AI 4K Upscale", "Super-res + Edge AI", 1.12f, 1.10f, 2f, 0f, 2f, 0.85f, 0.60f, 0.35f, 0.30f, 0f),
+    HDR("HDR Pro", "Dynamic tone curve", 1.24f, 1.22f, 4f, 4f, 0f, 0.35f, 0.45f, 0.25f, 0.90f, 0f),
+    MEMC_SMOOTH("MEMC Motion", "Smooth frame interp", 1.10f, 1.08f, 1f, 0f, 0f, 0.50f, 0.45f, 0.20f, 0.35f, 0.85f),
+    ULTRA_CLEAR("Ultra Clear", "Max detail + denoise", 1.24f, 1.20f, 3f, 2f, 4f, 0.75f, 0.90f, 0.60f, 0.40f, 0f),
+    CLEAR("Clean Crisp", "Denoise + clarity", 1.12f, 1.08f, 4f, 0f, 3f, 0.45f, 0.50f, 0.75f, 0.20f, 0f),
+    DOLBY_VISION_3D("Dolby Vision", "OLED HDR + MEMC", 1.30f, 1.26f, -2f, 5f, 6f, 0.65f, 0.55f, 0.35f, 0.95f, 0.55f),
+    CINEMATIC("Cinematic", "Film curve & grain", 1.20f, 0.94f, -3f, 10f, 3f, 0.30f, 0.35f, 0.40f, 0.60f, 0f),
+    ARCTIC_BLUE("Arctic Crisp", "Cool tone + sharp", 1.16f, 1.05f, 2f, -10f, 14f, 0.50f, 0.55f, 0.30f, 0.25f, 0f),
+    WARM_GLOW("Warm Glow", "Golden HDR + smooth", 1.12f, 1.18f, 4f, 18f, -4f, 0.30f, 0.35f, 0.50f, 0.50f, 0f)
+}
+
+data class VisualEnhancerConfig(
+    val preset: VisualEnhancerPreset = VisualEnhancerPreset.ORIGINAL,
+    val aiUpscale: Float = 0f,
+    val sharpness: Float = 0f,
+    val noiseReduction: Float = 0f,
+    val hdrBoost: Float = 0f,
+    val memcLevel: Float = 0f,
+    val contrast: Float = 1.0f,
+    val saturation: Float = 1.0f,
+    val brightnessShift: Float = 0f,
+    val warmth: Float = 0f,
+    val tintCyan: Float = 0f
+) {
+    val hasSpatialEnhancement: Boolean
+        get() = aiUpscale > 0.01f ||
+            sharpness > 0.01f ||
+            noiseReduction > 0.01f ||
+            hdrBoost > 0.01f ||
+            kotlin.math.abs(contrast - 1f) > 0.01f ||
+            kotlin.math.abs(saturation - 1f) > 0.01f ||
+            kotlin.math.abs(brightnessShift) > 0.5f ||
+            kotlin.math.abs(warmth) > 0.5f ||
+            kotlin.math.abs(tintCyan) > 0.5f
+
+    val hasMemc: Boolean
+        get() = memcLevel > 0.05f
+
+    val isAnyActive: Boolean
+        get() = hasSpatialEnhancement || hasMemc
 }
 
 enum class VisualizerTheme(val label: String, val tagline: String) {
@@ -73,9 +111,10 @@ enum class VisualizerTheme(val label: String, val tagline: String) {
     COSMIC_PULSE("Cosmic Pulse", "Depth-projected sub-bass starfield")
 }
 
-enum class DecoderMode(val label: String) {
-    HARDWARE("HW Decoder"),
-    SOFTWARE("SW Decoder")
+enum class DecoderMode(val label: String, val shortTag: String, val description: String) {
+    HARDWARE("HW Decoder", "HW", "Pure hardware MediaCodec GPU acceleration"),
+    HW_PLUS("HW+ Decoder", "HW+", "Hardware video + smart codec/audio fallback"),
+    SOFTWARE("SW Decoder", "SW", "Software decoder for multi-audio & 10-bit streams")
 }
 
 enum class ReverbRoomMode(val label: String, val presetId: Short) {
@@ -164,11 +203,20 @@ data class PlayerPreferences(
     val tapRatioDirectSwitch: Boolean = false,
     val visualEnhancerApplyToAll: Boolean = true,
     val activeVisualPreset: VisualEnhancerPreset = VisualEnhancerPreset.ORIGINAL,
+    val enhancerAiUpscale: Float = 0f,
+    val enhancerSharpness: Float = 0f,
+    val enhancerNoiseReduction: Float = 0f,
+    val enhancerHdrBoost: Float = 0f,
+    val enhancerMemcLevel: Float = 0f,
+    val enhancerContrast: Float = 1.0f,
+    val enhancerSaturation: Float = 1.0f,
+    val enhancerBrightnessShift: Float = 0f,
     val activeVisualizerTheme: VisualizerTheme = VisualizerTheme.VINYL_TURNTABLE_3D,
     val activeEqPresetId: String = "dolby_atmos_cinema",
     val spatialAudioEnabled: Boolean = true,
     val dolbyAtmosEnabled: Boolean = true,
-    val decoderMode: DecoderMode = DecoderMode.HARDWARE,
+    val decoderMode: DecoderMode = DecoderMode.HW_PLUS,
+    val audioDecoderMode: DecoderMode = DecoderMode.HW_PLUS,
     val showScreenshotButton: Boolean = true,
     val autoRotateEnabled: Boolean = true,
     val showTimeBatteryOverlay: Boolean = true,
@@ -176,4 +224,18 @@ data class PlayerPreferences(
     val subtitleFontSizeSp: Float = 18f,
     val subtitleColor: SubtitleColorPreset = SubtitleColorPreset.WHITE,
     val subtitleBackgroundEnabled: Boolean = true
-)
+) {
+    fun toVisualEnhancerConfig(): VisualEnhancerConfig = VisualEnhancerConfig(
+        preset = activeVisualPreset,
+        aiUpscale = enhancerAiUpscale,
+        sharpness = enhancerSharpness,
+        noiseReduction = enhancerNoiseReduction,
+        hdrBoost = enhancerHdrBoost,
+        memcLevel = enhancerMemcLevel,
+        contrast = enhancerContrast,
+        saturation = enhancerSaturation,
+        brightnessShift = enhancerBrightnessShift,
+        warmth = activeVisualPreset.warmth,
+        tintCyan = activeVisualPreset.tintCyan
+    )
+}

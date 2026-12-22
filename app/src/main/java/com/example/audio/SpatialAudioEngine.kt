@@ -240,7 +240,7 @@ class SpatialAudioEngine(private val context: Context) {
 
     fun updateBand(index: Int, gainDb: Float) {
         if (index !in 0 until EQ_BAND_COUNT) return
-        val clamped = gainDb.coerceIn(-12f, 12f)
+        val clamped = gainDb.coerceIn(-15f, 15f)
         val updated = _state.value.bandsDb.toMutableList()
         updated[index] = clamped
         _state.value = _state.value.copy(
@@ -350,7 +350,7 @@ class SpatialAudioEngine(private val context: Context) {
                                 val voiceGain = if (current.voiceClarityEnabled) voiceContourDb[band] else 0f
                                 val presenceBoost = if (band in 6..9 && hasSpeakerOrPanMod) frontPresence * 0.5f else 0f
                                 val totalGain = (baseGain + voiceGain + channelPanDb * 0.3f + presenceBoost)
-                                    .coerceIn(-12f, 12f)
+                                    .coerceIn(-15f, 15f)
                                 if (totalGain > maxPositiveGain) maxPositiveGain = totalGain
                                 val cutoff = if (band == EQ_BAND_COUNT - 1) 22000f else {
                                     (freqs[band] + freqs[band + 1]) * 0.5f

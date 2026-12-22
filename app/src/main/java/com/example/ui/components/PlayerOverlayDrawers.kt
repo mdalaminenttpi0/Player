@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -85,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -156,6 +155,9 @@ fun PlayerOverlayDrawerHost(
     onAspectRatioChange: (AspectRatioMode) -> Unit,
     onVisualPresetChange: (VisualEnhancerPreset) -> Unit,
     onCustomColorTuning: (Float, Float, Float) -> Unit,
+    onEnhancerFeaturesChange: (Float, Float, Float, Float, Float, Float, Float, Float) -> Unit,
+    onToggleSplitCompare: () -> Unit,
+    onDecoderModesChange: (DecoderMode, DecoderMode) -> Unit,
     onBrightnessChange: (Int) -> Unit,
     onVolumeBoostChange: (Int) -> Unit,
     onShareCurrent: () -> Unit,
@@ -178,6 +180,7 @@ fun PlayerOverlayDrawerHost(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xEB0A0E13))
+            .pointerInput(Unit) { detectTapGestures { } }
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         when (route) {
@@ -209,10 +212,14 @@ fun PlayerOverlayDrawerHost(
                 onRepeatModeChange = onRepeatModeChange
             )
             PlayerDrawerRoute.VISUAL_ENHANCER -> VisualEnhancerDrawer(
-                activePreset = preferences.activeVisualPreset,
+                activePreset = uiState.enhancerConfig.preset,
+                config = uiState.enhancerConfig,
+                splitCompareEnabled = uiState.splitCompareEnabled,
                 applyToAll = preferences.visualEnhancerApplyToAll,
-                onBack = { onNavigateDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
+                onBack = onClose,
                 onSelectPreset = onVisualPresetChange,
+                onFeaturesChange = onEnhancerFeaturesChange,
+                onToggleSplitCompare = onToggleSplitCompare,
                 onApplyToAllChange = { checked -> onUpdatePrefs { it.copy(visualEnhancerApplyToAll = checked) } },
                 onOpenColorTuner = { onNavigateDrawer(PlayerDrawerRoute.COLOR_TUNER) }
             )
@@ -220,7 +227,7 @@ fun PlayerOverlayDrawerHost(
                 contrast = uiState.customContrast,
                 saturation = uiState.customSaturation,
                 brightnessShift = uiState.customBrightnessShift,
-                onBack = { onNavigateDrawer(PlayerDrawerRoute.TOOLS_BRIGHTNESS_VOLUME) },
+                onBack = { onNavigateDrawer(PlayerDrawerRoute.VISUAL_ENHANCER) },
                 onTuningChange = onCustomColorTuning
             )
             PlayerDrawerRoute.SPEED -> SpeedDrawer(
@@ -254,8 +261,13 @@ fun PlayerOverlayDrawerHost(
             PlayerDrawerRoute.AUDIO_TRACK -> AudioTrackDrawer(
                 tracks = uiState.audioTracks,
                 audioInfo = uiState.audioTrackInfo,
-                onBack = { onNavigateDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
+                activeAudioDecoder = uiState.activeAudioDecoder,
+                audioDecoderMode = preferences.audioDecoderMode,
+                onBack = onClose,
                 onSelectTrack = onSelectAudioTrack,
+                onAudioDecoderChange = { audioMode ->
+                    onDecoderModesChange(preferences.decoderMode, audioMode)
+                },
                 onOpen3DSound = { onNavigateDrawer(PlayerDrawerRoute.EQUALIZER_3D) }
             )
             PlayerDrawerRoute.TOOLS_BRIGHTNESS_VOLUME -> ToolsBrightnessVolumeDrawer(
@@ -264,7 +276,7 @@ fun PlayerOverlayDrawerHost(
                 onBack = onClose,
                 onBrightnessChange = onBrightnessChange,
                 onVolumeChange = onVolumeBoostChange,
-                onDecoderChange = { mode -> onUpdatePrefs { it.copy(decoderMode = mode) } },
+                onDecoderModesChange = onDecoderModesChange,
                 onScreenshotToggle = { show -> onUpdatePrefs { it.copy(showScreenshotButton = show) } },
                 onAutoRotateToggle = { enabled -> onUpdatePrefs { it.copy(autoRotateEnabled = enabled) } },
                 onUpdatePrefs = onUpdatePrefs,
@@ -274,6 +286,7 @@ fun PlayerOverlayDrawerHost(
             )
             PlayerDrawerRoute.PROPERTIES -> PropertiesDrawer(
                 uiState = uiState,
+                preferences = preferences,
                 onBack = { onNavigateDrawer(PlayerDrawerRoute.TOOLS_BRIGHTNESS_VOLUME) }
             )
             PlayerDrawerRoute.TIMER -> TimerDrawer(
@@ -476,8 +489,52 @@ private data class QuickActionGridItem(
     val label: String,
     val icon: ImageVector,
     val highlighted: Boolean = false,
+    val tag: String = "",
     val onClick: () -> Unit
 )
+
+@Composable
+private fun MoreOptionGridCell(
+    action: QuickActionGridItem,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = action.onClick)
+            .padding(vertical = 4.dp)
+            .let { base -> if (action.tag.isNotEmpty()) base.testTag(action.tag) else base }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(if (action.highlighted) EmeraldPrimary else Color.Transparent)
+                .border(
+                    1.dp,
+                    if (action.highlighted) EmeraldBright else GlassBorder,
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = action.icon,
+                contentDescription = action.label,
+                tint = if (action.highlighted) ObsidianBlack else TextPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Text(
+            text = action.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (action.highlighted) EmeraldBright else TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
 @Composable
 private fun MoreOptionsDrawer(
@@ -493,69 +550,39 @@ private fun MoreOptionsDrawer(
     onRepeatModeChange: (RepeatModeOption) -> Unit
 ) {
     val isFav = uiState.currentMedia?.isFavorite == true
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "Play Options", onBack = onBack)
+        Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
 
         val topGrid = listOf(
-            QuickActionGridItem("Audio Track", Icons.Rounded.Audiotrack) { onNavigate(PlayerDrawerRoute.AUDIO_TRACK) },
-            QuickActionGridItem("Subtitle", Icons.Rounded.ClosedCaption) { onNavigate(PlayerDrawerRoute.SUBTITLE) },
-            QuickActionGridItem("Background", Icons.Rounded.Headphones, uiState.isAudioOnlyMode, onBackgroundPlay),
-            QuickActionGridItem("Pop-up Play", Icons.Rounded.PictureInPictureAlt, onClick = onPopUpPlay),
-            QuickActionGridItem("Audio Output", Icons.Rounded.Cast, onClick = onCast),
-            QuickActionGridItem("Remove", Icons.Rounded.DeleteOutline, onClick = onDeleteCurrent),
-            QuickActionGridItem("Bookmarks", Icons.Rounded.Bookmarks) { onNavigate(PlayerDrawerRoute.BOOKMARKS) },
+            QuickActionGridItem("Audio Track", Icons.Rounded.Audiotrack, tag = "more_option_audio_track") { onNavigate(PlayerDrawerRoute.AUDIO_TRACK) },
+            QuickActionGridItem("Subtitle", Icons.Rounded.ClosedCaption, tag = "more_option_subtitle") { onNavigate(PlayerDrawerRoute.SUBTITLE) },
+            QuickActionGridItem("Background", Icons.Rounded.Headphones, uiState.isAudioOnlyMode, "more_option_background", onBackgroundPlay),
+            QuickActionGridItem("Pop-up Play", Icons.Rounded.PictureInPictureAlt, tag = "more_option_pip", onClick = onPopUpPlay),
+            QuickActionGridItem("Audio Output", Icons.Rounded.Cast, tag = "more_option_cast", onClick = onCast),
+            QuickActionGridItem("Remove", Icons.Rounded.DeleteOutline, tag = "more_option_remove", onClick = onDeleteCurrent),
+            QuickActionGridItem("Bookmarks", Icons.Rounded.Bookmarks, tag = "more_option_bookmarks") { onNavigate(PlayerDrawerRoute.BOOKMARKS) },
             QuickActionGridItem(
                 if (isFav) "Favorited" else "Favorites",
                 if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 isFav,
+                "more_option_favorite",
                 onToggleFavorite
             )
         )
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(176.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            userScrollEnabled = false
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(topGrid) { action ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = action.onClick)
-                        .padding(vertical = 4.dp)
+            topGrid.chunked(4).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(if (action.highlighted) EmeraldPrimary else Color.Transparent)
-                            .border(
-                                1.dp,
-                                if (action.highlighted) EmeraldBright else GlassBorder,
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = action.icon,
-                            contentDescription = action.label,
-                            tint = if (action.highlighted) ObsidianBlack else TextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    rowItems.forEach { action ->
+                        MoreOptionGridCell(action = action, modifier = Modifier.weight(1f))
                     }
-                    Text(
-                        text = action.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (action.highlighted) EmeraldBright else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -568,17 +595,19 @@ private fun MoreOptionsDrawer(
             QuickActionGridItem(
                 "AB Repeat",
                 Icons.Rounded.AllInclusive,
-                uiState.abRepeatStartMs != null
+                uiState.abRepeatStartMs != null,
+                "more_option_ab_repeat"
             ) { onNavigate(PlayerDrawerRoute.AB_REPEAT) },
-            QuickActionGridItem("16-Band EQ", Icons.Rounded.Equalizer, true) {
+            QuickActionGridItem("16-Band EQ", Icons.Rounded.Equalizer, true, "more_option_16band_eq") {
                 onNavigate(PlayerDrawerRoute.EQUALIZER_3D)
             },
             QuickActionGridItem(
                 "Timer",
                 Icons.Rounded.Timer,
-                uiState.sleepTimerRemainingSec != null
+                uiState.sleepTimerRemainingSec != null,
+                "more_option_timer"
             ) { onNavigate(PlayerDrawerRoute.TIMER) },
-            QuickActionGridItem("Visual Enhancer", Icons.Rounded.HighQuality) {
+            QuickActionGridItem("Visual Enhancer", Icons.Rounded.HighQuality, tag = "more_option_visual_enhancer") {
                 onNavigate(PlayerDrawerRoute.VISUAL_ENHANCER)
             }
         )
@@ -588,42 +617,7 @@ private fun MoreOptionsDrawer(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             playOptions.forEach { action ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = action.onClick)
-                        .padding(vertical = 4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(if (action.highlighted) EmeraldPrimary else Color.Transparent)
-                            .border(
-                                1.dp,
-                                if (action.highlighted) EmeraldBright else GlassBorder,
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = action.icon,
-                            contentDescription = action.label,
-                            tint = if (action.highlighted) ObsidianBlack else TextPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Text(
-                        text = action.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (action.highlighted) EmeraldBright else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                MoreOptionGridCell(action = action, modifier = Modifier.weight(1f))
             }
         }
 
@@ -689,51 +683,113 @@ private fun MoreOptionsDrawer(
             Spacer(Modifier.width(8.dp))
             Text("Save Bookmark at ${formatTime(uiState.currentPositionMs)}")
         }
+        }
     }
 }
 
 @Composable
 private fun VisualEnhancerDrawer(
     activePreset: VisualEnhancerPreset,
+    config: com.example.data.model.VisualEnhancerConfig,
+    splitCompareEnabled: Boolean,
     applyToAll: Boolean,
     onBack: () -> Unit,
     onSelectPreset: (VisualEnhancerPreset) -> Unit,
+    onFeaturesChange: (Float, Float, Float, Float, Float, Float, Float, Float) -> Unit,
+    onToggleSplitCompare: () -> Unit,
     onApplyToAllChange: (Boolean) -> Unit,
     onOpenColorTuner: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(
-            title = "Visual Enhancer",
+            title = "AI Visual Enhancer",
             onBack = onBack,
             trailing = {
-                IconButton(onClick = onOpenColorTuner) {
-                    Icon(Icons.Rounded.Tune, contentDescription = "Custom color tuning", tint = SpatialCyan)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (splitCompareEnabled) EmeraldPrimary else ObsidianCard,
+                        border = BorderStroke(1.dp, if (splitCompareEnabled) EmeraldBright else GlassBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onToggleSplitCompare)
+                            .testTag("enhancer_split_compare_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Compare",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (splitCompareEnabled) ObsidianBlack else TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    IconButton(onClick = onOpenColorTuner) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "Custom color tuning", tint = SpatialCyan)
+                    }
                 }
             }
         )
-
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(VisualEnhancerPreset.entries) { preset ->
+
+        // Live GPU Pipeline Status Banner
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (config.isAnyActive) EmeraldPrimary.copy(alpha = 0.14f) else ObsidianCard,
+            border = BorderStroke(1.dp, if (config.isAnyActive) EmeraldPrimary.copy(alpha = 0.55f) else GlassBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (config.isAnyActive) "GPU Video Engine Active" else "GPU Video Engine Bypassed (Original)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (config.isAnyActive) EmeraldBright else TextSecondary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "AI ${(config.aiUpscale * 100).roundToInt()}% • Sharp ${(config.sharpness * 100).roundToInt()}% • Denoise ${(config.noiseReduction * 100).roundToInt()}% • HDR ${(config.hdrBoost * 100).roundToInt()}% • MEMC ${(config.memcLevel * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        // Preset Cards Horizontal Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VisualEnhancerPreset.entries.forEach { preset ->
                 val selected = preset == activePreset
                 val gradient = when (preset) {
                     VisualEnhancerPreset.ORIGINAL -> listOf(Color(0xFF232830), Color(0xFF15181E))
+                    VisualEnhancerPreset.AI_UPSCALE -> listOf(Color(0xFF00D07E), Color(0xFF0C3B42))
                     VisualEnhancerPreset.HDR -> listOf(Color(0xFFFF7E36), Color(0xFF243B6B))
-                    VisualEnhancerPreset.CLEAR -> listOf(Color(0xFF1DB954), Color(0xFF0E4D2D))
+                    VisualEnhancerPreset.MEMC_SMOOTH -> listOf(Color(0xFF38BDF8), Color(0xFF1E3A8A))
                     VisualEnhancerPreset.ULTRA_CLEAR -> listOf(Color(0xFFE03E52), Color(0xFF2B2240))
+                    VisualEnhancerPreset.CLEAR -> listOf(Color(0xFF1DB954), Color(0xFF0E4D2D))
+                    VisualEnhancerPreset.DOLBY_VISION_3D -> listOf(Color(0xFF00D07E), Color(0xFF007299))
+                    VisualEnhancerPreset.CINEMATIC -> listOf(Color(0xFF9C7A3C), Color(0xFF27221B))
                     VisualEnhancerPreset.ARCTIC_BLUE -> listOf(Color(0xFF00B4DB), Color(0xFF004E92))
                     VisualEnhancerPreset.WARM_GLOW -> listOf(Color(0xFFFF9A00), Color(0xFF8A3800))
-                    VisualEnhancerPreset.CINEMATIC -> listOf(Color(0xFF9C7A3C), Color(0xFF27221B))
-                    VisualEnhancerPreset.DOLBY_VISION_3D -> listOf(Color(0xFF00D07E), Color(0xFF007299))
                 }
 
                 Box(
                     modifier = Modifier
-                        .height(92.dp)
+                        .width(124.dp)
+                        .height(78.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Brush.linearGradient(gradient))
                         .border(
@@ -743,6 +799,7 @@ private fun VisualEnhancerDrawer(
                         )
                         .clickable { onSelectPreset(preset) }
                         .padding(10.dp)
+                        .testTag("enhancer_preset_${preset.name}")
                 ) {
                     if (selected) {
                         Icon(
@@ -751,33 +808,135 @@ private fun VisualEnhancerDrawer(
                             tint = Color.White,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(18.dp)
+                                .size(16.dp)
                         )
                     }
                     Column(modifier = Modifier.align(Alignment.BottomStart)) {
                         Text(
                             text = preset.label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = preset.subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.8f)
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
+        HorizontalDivider(color = GlassBorder)
+
+        // 1. AI Video Upscaling
+        EnhancerSliderRow(
+            title = "1. AI Video Upscaling (Super-Res)",
+            valueText = "${(config.aiUpscale * 100).roundToInt()}%",
+            value = config.aiUpscale,
+            range = 0f..1f,
+            accent = EmeraldPrimary,
+            testTag = "enhancer_upscale_slider",
+            onValueChange = { v ->
+                onFeaturesChange(
+                    v, config.sharpness, config.noiseReduction, config.hdrBoost,
+                    config.memcLevel, config.contrast, config.saturation, config.brightnessShift
+                )
+            }
+        )
+
+        // 2. Sharpness & Detail Enhancement
+        EnhancerSliderRow(
+            title = "2. Sharpness & Detail (CAS)",
+            valueText = "${(config.sharpness * 100).roundToInt()}%",
+            value = config.sharpness,
+            range = 0f..1f,
+            accent = SpatialCyan,
+            testTag = "enhancer_sharpness_slider",
+            onValueChange = { v ->
+                onFeaturesChange(
+                    config.aiUpscale, v, config.noiseReduction, config.hdrBoost,
+                    config.memcLevel, config.contrast, config.saturation, config.brightnessShift
+                )
+            }
+        )
+
+        // 3. HDR Dynamic Range Tone Mapping
+        EnhancerSliderRow(
+            title = "3. HDR Tone Mapping & Shadow Lift",
+            valueText = "${(config.hdrBoost * 100).roundToInt()}%",
+            value = config.hdrBoost,
+            range = 0f..1f,
+            accent = AtmosGold,
+            testTag = "enhancer_hdr_slider",
+            onValueChange = { v ->
+                onFeaturesChange(
+                    config.aiUpscale, config.sharpness, config.noiseReduction, v,
+                    config.memcLevel, config.contrast, config.saturation, config.brightnessShift
+                )
+            }
+        )
+
+        // 4. MEMC Motion Smoothing
+        EnhancerSliderRow(
+            title = "4. MEMC Motion Interpolation",
+            valueText = "${(config.memcLevel * 100).roundToInt()}%",
+            value = config.memcLevel,
+            range = 0f..1f,
+            accent = Color(0xFF38BDF8),
+            testTag = "enhancer_memc_slider",
+            onValueChange = { v ->
+                onFeaturesChange(
+                    config.aiUpscale, config.sharpness, config.noiseReduction, config.hdrBoost,
+                    v, config.contrast, config.saturation, config.brightnessShift
+                )
+            }
+        )
+
+        // 5. Bilateral Noise Reduction
+        EnhancerSliderRow(
+            title = "5. Noise Reduction (Bilateral Denoise)",
+            valueText = "${(config.noiseReduction * 100).roundToInt()}%",
+            value = config.noiseReduction,
+            range = 0f..1f,
+            accent = EmeraldBright,
+            testTag = "enhancer_denoise_slider",
+            onValueChange = { v ->
+                onFeaturesChange(
+                    config.aiUpscale, config.sharpness, v, config.hdrBoost,
+                    config.memcLevel, config.contrast, config.saturation, config.brightnessShift
+                )
+            }
+        )
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onOpenColorTuner,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+            ) {
+                Text("Color / Contrast / Bright")
+            }
+            OutlinedButton(
+                onClick = { onSelectPreset(VisualEnhancerPreset.ORIGINAL) },
+                modifier = Modifier.weight(0.7f).heightIn(min = 48.dp)
+            ) {
+                Text("Reset All")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Apply to all", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+            Text("Apply to all videos", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
             Switch(
                 checked = applyToAll,
                 onCheckedChange = onApplyToAllChange,
@@ -787,6 +946,36 @@ private fun VisualEnhancerDrawer(
                 )
             )
         }
+        }
+    }
+}
+
+@Composable
+private fun EnhancerSliderRow(
+    title: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    testTag: String,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+            Text(valueText, style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth().testTag(testTag),
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = accent)
+        )
     }
 }
 
@@ -798,8 +987,9 @@ private fun ColorTunerDrawer(
     onBack: () -> Unit,
     onTuningChange: (Float, Float, Float) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "Color Filter Tuner", onBack = onBack)
+        Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
 
         Text("Contrast (${(contrast * 100).roundToInt()}%)", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
         Slider(
@@ -834,6 +1024,7 @@ private fun ColorTunerDrawer(
         ) {
             Text("Reset Neutral")
         }
+        }
     }
 }
 
@@ -844,8 +1035,9 @@ private fun SpeedDrawer(
     onSpeedChange: (Float) -> Unit,
     onOpenAdvanced: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "Speed", onBack = onBack)
+        Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
 
         Text(
             text = String.format("%.2fx", currentSpeed),
@@ -869,30 +1061,35 @@ private fun SpeedDrawer(
         Spacer(Modifier.height(16.dp))
 
         val presets = listOf(0.25f, 0.5f, 1.0f, 1.25f, 1.5f, 2.0f, 4.0f, 8.0f)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            modifier = Modifier.fillMaxWidth().height(112.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            userScrollEnabled = false
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(presets) { spd ->
-                val selected = kotlin.math.abs(currentSpeed - spd) < 0.04f
-                val label = if (spd % 1f == 0f) "${spd.toInt()}x" else "${spd}x"
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = if (selected) EmeraldPrimary else ObsidianCard,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable { onSpeedChange(spd) }
+            presets.chunked(4).forEach { rowSpeeds ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) ObsidianBlack else TextPrimary
-                        )
+                    rowSpeeds.forEach { spd ->
+                        val selected = kotlin.math.abs(currentSpeed - spd) < 0.04f
+                        val label = if (spd % 1f == 0f) "${spd.toInt()}x" else "${spd}x"
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = if (selected) EmeraldPrimary else ObsidianCard,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .clickable { onSpeedChange(spd) }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ObsidianBlack else TextPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -912,6 +1109,7 @@ private fun SpeedDrawer(
             Text("Advanced settings", style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
         }
+        }
     }
 }
 
@@ -921,11 +1119,12 @@ private fun AdvancedSpeedDrawer(
     onBack: () -> Unit,
     onUpdatePrefs: ((PlayerPreferences) -> PlayerPreferences) -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "Advanced settings", onBack = onBack)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
 
         SettingsToggleRow(
             title = "Remember speed",
@@ -975,6 +1174,7 @@ private fun AdvancedSpeedDrawer(
             checked = preferences.longPressVibration,
             onCheckedChange = { v -> onUpdatePrefs { it.copy(longPressVibration = v) } }
         )
+        }
     }
 }
 
@@ -1007,11 +1207,12 @@ private fun RatioDrawer(
         AspectRatioMode.CINEMA_2_39
     )
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "Ratio", onBack = onBack)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         Text("Screen", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1081,6 +1282,7 @@ private fun RatioDrawer(
             checked = preferences.tapRatioDirectSwitch,
             onCheckedChange = { v -> onUpdatePrefs { it.copy(tapRatioDirectSwitch = v) } }
         )
+        }
     }
 }
 
@@ -1116,10 +1318,7 @@ private fun SubtitleDrawer(
     onOpenFile: () -> Unit,
     onUpdatePrefs: ((PlayerPreferences) -> PlayerPreferences) -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(
             title = "Subtitle",
             onBack = onBack,
@@ -1134,6 +1333,10 @@ private fun SubtitleDrawer(
                 )
             }
         )
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         OutlinedButton(
             onClick = onOpenFile,
@@ -1347,6 +1550,7 @@ private fun SubtitleDrawer(
                 }
             }
         }
+        }
     }
 }
 
@@ -1354,31 +1558,73 @@ private fun SubtitleDrawer(
 private fun AudioTrackDrawer(
     tracks: List<TrackOptionUi>,
     audioInfo: String,
+    activeAudioDecoder: String,
+    audioDecoderMode: DecoderMode,
     onBack: () -> Unit,
     onSelectTrack: (TrackOptionUi) -> Unit,
+    onAudioDecoderChange: (DecoderMode) -> Unit,
     onOpen3DSound: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        DrawerHeader(title = "Audio Track & Dolby Atmos", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerHeader(title = "Audio Tracks & Decoder", onBack = onBack)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCard,
             border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.4f))
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Active Stream Format", style = MaterialTheme.typography.labelSmall, color = SpatialCyan)
-                Spacer(Modifier.height(4.dp))
                 Text(audioInfo, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(
+                    text = "Audio Decoder: $activeAudioDecoder (${audioDecoderMode.shortTag})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldBright
+                )
             }
         }
 
+        // Audio Decoder selector (HW / HW+ / SW) directly inside Audio Track drawer
+        Text("Audio Decoder Mode", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DecoderMode.entries.forEach { mode ->
+                val selected = audioDecoderMode == mode
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) EmeraldPrimary else ObsidianCard,
+                    border = BorderStroke(1.dp, if (selected) EmeraldBright else GlassBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onAudioDecoderChange(mode) }
+                        .testTag("audio_decoder_${mode.name}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = mode.shortTag,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) ObsidianBlack else TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "Audio Tracks (${tracks.size})",
+            style = MaterialTheme.typography.labelLarge,
+            color = TextSecondary
+        )
+
         if (tracks.isEmpty()) {
             Text(
-                text = "Default multichannel audio output active.",
+                text = "Single default audio stream active.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -1389,9 +1635,15 @@ private fun AudioTrackDrawer(
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (track.isSelected) EmeraldPrimary.copy(alpha = 0.14f) else ObsidianCard)
-                        .clickable(enabled = track.isSupported) { onSelectTrack(track) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .background(if (track.isSelected) EmeraldPrimary.copy(alpha = 0.16f) else ObsidianCard)
+                        .border(
+                            width = 1.dp,
+                            color = if (track.isSelected) EmeraldPrimary else GlassBorder,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelectTrack(track) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("audio_track_${track.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(
@@ -1399,9 +1651,13 @@ private fun AudioTrackDrawer(
                         onClick = { onSelectTrack(track) },
                         colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary)
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(track.label, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
-                        Text(track.subLabel, style = MaterialTheme.typography.labelSmall, color = EmeraldBright)
+                        Text(
+                            text = track.subLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (track.isSupported) EmeraldBright else AtmosGold
+                        )
                     }
                 }
             }
@@ -1416,6 +1672,7 @@ private fun AudioTrackDrawer(
             Spacer(Modifier.width(8.dp))
             Text("Open 3D Sound Image & 16-Band EQ")
         }
+        }
     }
 }
 
@@ -1426,7 +1683,7 @@ private fun ToolsBrightnessVolumeDrawer(
     onBack: () -> Unit,
     onBrightnessChange: (Int) -> Unit,
     onVolumeChange: (Int) -> Unit,
-    onDecoderChange: (DecoderMode) -> Unit,
+    onDecoderModesChange: (DecoderMode, DecoderMode) -> Unit,
     onScreenshotToggle: (Boolean) -> Unit,
     onAutoRotateToggle: (Boolean) -> Unit,
     onUpdatePrefs: ((PlayerPreferences) -> PlayerPreferences) -> Unit,
@@ -1434,11 +1691,12 @@ private fun ToolsBrightnessVolumeDrawer(
     onShare: () -> Unit,
     onOpenProperties: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        DrawerHeader(title = "Display & Audio Boost", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerHeader(title = "Display, Decoder & Boost", onBack = onBack)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
 
         Column {
             Text("Brightness", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
@@ -1471,24 +1729,62 @@ private fun ToolsBrightnessVolumeDrawer(
         }
 
         HorizontalDivider(color = GlassBorder)
-        Text("Decoder", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Video Decoder (${uiState.activeVideoDecoder})",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DecoderMode.entries.forEach { mode ->
                 val selected = preferences.decoderMode == mode
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = if (selected) EmeraldPrimary else ObsidianCard,
+                    border = BorderStroke(1.dp, if (selected) EmeraldBright else GlassBorder),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable { onDecoderChange(mode) }
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onDecoderModesChange(mode, preferences.audioDecoderMode) }
+                        .testTag("video_decoder_${mode.name}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            mode.label,
+                            mode.shortTag,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) ObsidianBlack else TextPrimary
+                            color = if (selected) ObsidianBlack else TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "Audio Decoder (${uiState.activeAudioDecoder})",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DecoderMode.entries.forEach { mode ->
+                val selected = preferences.audioDecoderMode == mode
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (selected) SpatialCyan else ObsidianCard,
+                    border = BorderStroke(1.dp, if (selected) SpatialCyan else GlassBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onDecoderModesChange(preferences.decoderMode, mode) }
+                        .testTag("tools_audio_decoder_${mode.name}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            mode.shortTag,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) ObsidianBlack else TextPrimary,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -1552,6 +1848,7 @@ private fun ToolsBrightnessVolumeDrawer(
             QuickActionGridItem("Properties", Icons.Rounded.Info, onClick = onOpenProperties)
                 .let { ToolCircleButton(it) }
         }
+        }
     }
 }
 
@@ -1581,21 +1878,29 @@ private fun ToolCircleButton(item: QuickActionGridItem) {
 @Composable
 private fun PropertiesDrawer(
     uiState: PlayerUiState,
+    preferences: PlayerPreferences,
     onBack: () -> Unit
 ) {
     val media = uiState.currentMedia
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        DrawerHeader(title = "Media Properties", onBack = onBack)
-        PropertyLine("Title", media?.title ?: "None")
-        PropertyLine("Source", media?.sourceType?.name ?: "-")
-        PropertyLine("Resolution", "${uiState.videoWidth} × ${uiState.videoHeight} (${media?.resolutionLabel ?: "HD"})")
-        PropertyLine("Video Codec", uiState.videoCodecInfo)
-        PropertyLine("Audio Format", uiState.audioTrackInfo)
-        PropertyLine("Duration", formatTime(uiState.durationMs))
-        PropertyLine("URI", media?.uri ?: "-")
+    Column(modifier = Modifier.fillMaxSize()) {
+        DrawerHeader(title = "Media & Decoder Properties", onBack = onBack)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PropertyLine("Title", media?.title ?: "None")
+            PropertyLine("Resolution", "${uiState.videoWidth} × ${uiState.videoHeight} (${media?.resolutionLabel ?: "HD"})")
+            PropertyLine("Video Codec", uiState.videoCodecInfo)
+            PropertyLine("Active Video Decoder", "${uiState.activeVideoDecoder} (${preferences.decoderMode.shortTag})")
+            PropertyLine("Audio Format", uiState.audioTrackInfo)
+            PropertyLine("Active Audio Decoder", "${uiState.activeAudioDecoder} (${preferences.audioDecoderMode.shortTag})")
+            PropertyLine(
+                "GPU Enhancer",
+                "${uiState.enhancerConfig.preset.label} • AI ${(uiState.enhancerConfig.aiUpscale * 100).roundToInt()}% • MEMC ${(uiState.enhancerConfig.memcLevel * 100).roundToInt()}%"
+            )
+            PropertyLine("Duration", formatTime(uiState.durationMs))
+            PropertyLine("URI", media?.uri ?: "-")
+        }
     }
 }
 
@@ -1616,38 +1921,40 @@ private fun TimerDrawer(
     onBack: () -> Unit,
     onSelectMinutes: (Int) -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "Sleep Timer", onBack = onBack)
-        if (remainingSec != null) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = EmeraldPrimary.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, EmeraldPrimary)
-            ) {
-                Text(
-                    text = "Playback stops in ${remainingSec / 60}m ${remainingSec % 60}s",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = EmeraldBright,
-                    modifier = Modifier.padding(14.dp)
-                )
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (remainingSec != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = EmeraldPrimary.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, EmeraldPrimary)
+                ) {
+                    Text(
+                        text = "Playback stops in ${remainingSec / 60}m ${remainingSec % 60}s",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = EmeraldBright,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
             }
-        }
-        val durations = listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "60 min", 90 to "90 min")
-        durations.forEach { (mins, label) ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = ObsidianCard,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelectMinutes(mins) }
-            ) {
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text(label, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+            val durations = listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "60 min", 90 to "90 min")
+            durations.forEach { (mins, label) ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianCard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectMinutes(mins) }
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+                    }
                 }
             }
         }
@@ -1664,11 +1971,12 @@ private fun AbRepeatDrawer(
     onSetB: () -> Unit,
     onClear: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         DrawerHeader(title = "AB Loop Repeat", onBack = onBack)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         Text(
             text = "Current position: ${formatTime(currentMs)}",
             style = MaterialTheme.typography.labelLarge,
@@ -1696,6 +2004,7 @@ private fun AbRepeatDrawer(
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             Text("Clear AB Loop")
+        }
         }
     }
 }

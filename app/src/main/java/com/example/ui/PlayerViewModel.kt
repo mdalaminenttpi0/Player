@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
@@ -17,6 +18,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -25,6 +27,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.Aura3DApplication
 import com.example.audio.AudioSpectrumSnapshot
@@ -38,6 +41,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.PlayerPreferences
 import com.example.data.model.RepeatModeOption
 import com.example.data.model.ReverbRoomMode
+import com.example.data.model.VisualEnhancerConfig
 import com.example.data.model.VisualEnhancerPreset
 import com.example.data.model.VisualizerTheme
 import com.example.media.AuraPlaybackService
@@ -57,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 enum class PlayerDrawerRoute {
     NONE,
@@ -83,6 +88,7 @@ data class TrackOptionUi(
     val trackIndex: Int,
     val label: String,
     val subLabel: String,
+    val languageCode: String?,
     val isSelected: Boolean,
     val isSupported: Boolean
 )
@@ -105,12 +111,16 @@ data class PlayerUiState(
     val videoHeight: Int = 1080,
     val videoCodecInfo: String = "HEVC / H.265 10-bit",
     val audioTrackInfo: String = "Dolby Digital Plus Atmos",
+    val activeVideoDecoder: String = "Auto",
+    val activeAudioDecoder: String = "Auto",
     val activeDrawer: PlayerDrawerRoute = PlayerDrawerRoute.NONE,
     val brightnessPercent: Int = 65,
     val volumeBoostPercent: Int = 100,
     val customContrast: Float = 1.0f,
     val customSaturation: Float = 1.0f,
     val customBrightnessShift: Float = 0f,
+    val enhancerConfig: VisualEnhancerConfig = VisualEnhancerConfig(),
+    val splitCompareEnabled: Boolean = false,
     val subtitlesEnabled: Boolean = true,
     val currentCues: List<String> = emptyList(),
     val audioTracks: List<TrackOptionUi> = emptyList(),
@@ -132,6 +142,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     val spectrumFlow: StateFlow<AudioSpectrumSnapshot> = app.spectrumAnalyzerProcessor.spectrumFlow
     val spatialAudioState: StateFlow<SpatialAudioState> = spatialAudioEngine.state
+    val activeVideoDecoderFlow: StateFlow<String> = app.activeVideoDecoderFlow.asStateFlow()
+    val activeAudioDecoderFlow: StateFlow<String> = app.activeAudioDecoderFlow.asStateFlow()
+    val enhancerConfigFlow: StateFlow<VisualEnhancerConfig> = app.visualEnhancerController.configFlow
 
     val libraryFlow: StateFlow<List<MediaEntry>> = mediaRepository.mediaLibraryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -171,12 +184,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             mediaRepository.ensureSeeded()
+            val prefs = preferencesRepository.preferencesFlow.first()
+            val initialCfg = prefs.toVisualEnhancerConfig()
+            app.visualEnhancerController.updateConfig(initialCfg)
+            _uiState.value = _uiState.value.copy(
+                enhancerConfig = initialCfg,
+                customContrast = initialCfg.contrast,
+                customSaturation = initialCfg.saturation,
+                customBrightnessShift = initialCfg.brightnessShift
+            )
             val folders = preferencesRepository.storageFolderUrisFlow.first()
             if (folders.isNotEmpty()) {
                 _isScanningStorage.value = true
                 runCatching { mediaRepository.scanStorageTrees(folders) }
                 _isScanningStorage.value = false
                 triggerBackgroundMetadataEnrichment()
+            }
+        }
+        viewModelScope.launch {
+            app.activeVideoDecoderFlow.collect { dec ->
+                _uiState.value = _uiState.value.copy(activeVideoDecoder = dec)
+            }
+        }
+        viewModelScope.launch {
+            app.activeAudioDecoderFlow.collect { dec ->
+                _uiState.value = _uiState.value.copy(activeAudioDecoder = dec)
             }
         }
         startPositionTicker()
@@ -211,7 +243,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     attachPlayerListeners(controller)
                     pendingPlayRequest?.let { (entry, forceAudio) ->
                         pendingPlayRequest = null
-                        playMedia(entry, forceAudio)
+                        playMedia(entry, forceAudio, preserveUiControls = true)
                     }
                 }
             },
@@ -272,6 +304,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                 _uiState.value = _uiState.value.copy(playbackSpeed = playbackParameters.speed)
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val isDecoderFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+                if (isDecoderFailure) {
+                    val prefs = preferencesFlow.value
+                    if (prefs.decoderMode != DecoderMode.SOFTWARE || prefs.audioDecoderMode != DecoderMode.SOFTWARE) {
+                        setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE)
+                        showToast("Switched to SW Decoder for stream compatibility")
+                        return
+                    }
+                }
+                showToast(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
+            }
         })
     }
 
@@ -297,9 +344,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                     C.TRACK_TYPE_AUDIO -> {
-                        val lang = format.language?.uppercase() ?: "UND"
+                        val rawLang = format.language?.takeIf { it.isNotBlank() && it != "und" }
+                        val displayLang = rawLang?.let { code ->
+                            runCatching {
+                                Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH)
+                                    .takeIf { it.isNotBlank() && !it.equals("und", true) }
+                            }.getOrNull() ?: code.uppercase()
+                        }
                         val ch = when (format.channelCount) {
-                            8 -> "7.1 Atmos"
+                            8 -> "7.1 Surround"
                             6 -> "5.1 Surround"
                             2 -> "2.0 Stereo"
                             1 -> "1.0 Mono"
@@ -307,15 +360,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         val codec = when (format.sampleMimeType) {
                             MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos (E-AC3 JOC)"
-                            MimeTypes.AUDIO_E_AC3 -> "Dolby Digital Plus"
-                            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+                            MimeTypes.AUDIO_E_AC3 -> "Dolby Digital Plus (E-AC3)"
+                            MimeTypes.AUDIO_AC3 -> "Dolby Digital (AC3)"
+                            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_X -> "DTS Surround"
+                            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
                             MimeTypes.AUDIO_AAC -> "AAC"
                             MimeTypes.AUDIO_OPUS -> "Opus"
                             MimeTypes.AUDIO_FLAC -> "FLAC"
+                            MimeTypes.AUDIO_VORBIS -> "Vorbis"
+                            MimeTypes.AUDIO_ALAC -> "ALAC"
+                            MimeTypes.AUDIO_MPEG -> "MP3"
                             else -> format.sampleMimeType?.substringAfter('/')?.uppercase() ?: "PCM"
                         }
-                        val label = format.label ?: "$lang Audio Track ${audioList.size + 1}"
-                        val sub = "$codec • $ch" + if (format.sampleRate > 0) " • ${format.sampleRate / 1000}kHz" else ""
+                        val trackNum = audioList.size + 1
+                        val customLabel = format.label?.trim()?.takeIf { it.isNotBlank() }
+                        val label = when {
+                            customLabel != null && displayLang != null &&
+                                !customLabel.contains(displayLang, ignoreCase = true) ->
+                                "$displayLang • $customLabel"
+                            customLabel != null -> customLabel
+                            displayLang != null -> "$displayLang (Track $trackNum)"
+                            else -> "Audio Track $trackNum"
+                        }
+                        val compatTag = if (!supported) " • Needs SW Decoder" else ""
+                        val sub = "$codec • $ch" +
+                            (if (format.sampleRate > 0) " • ${format.sampleRate / 1000}kHz" else "") +
+                            compatTag
                         if (selected) audioCodecSummary = sub
                         audioList.add(
                             TrackOptionUi(
@@ -324,13 +394,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                                 trackIndex = i,
                                 label = label,
                                 subLabel = sub,
+                                languageCode = rawLang,
                                 isSelected = selected,
                                 isSupported = supported
                             )
                         )
                     }
                     C.TRACK_TYPE_TEXT -> {
-                        val lang = format.language?.uppercase() ?: "CC"
+                        val rawLang = format.language?.takeIf { it.isNotBlank() && it != "und" }
+                        val lang = rawLang?.uppercase() ?: "CC"
                         val label = format.label ?: "Subtitle ($lang)"
                         subList.add(
                             TrackOptionUi(
@@ -339,6 +411,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                                 trackIndex = i,
                                 label = label,
                                 subLabel = format.sampleMimeType ?: "Text",
+                                languageCode = rawLang,
                                 isSelected = selected,
                                 isSupported = supported
                             )
@@ -391,25 +464,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun playMedia(entry: MediaEntry, forceAudioMode: Boolean = false) {
+    fun playMedia(
+        entry: MediaEntry,
+        forceAudioMode: Boolean = false,
+        preserveUiControls: Boolean = false
+    ) {
         val player = _playerFlow.value
         val prefs = preferencesFlow.value
         val queue = libraryFlow.value.ifEmpty { listOf(entry) }
         val startIndex = queue.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
 
-        _uiState.value = _uiState.value.copy(
-            currentMedia = entry,
-            isAudioOnlyMode = forceAudioMode || entry.mediaType == MediaType.AUDIO,
-            activeAspectRatio = if (prefs.rememberRatio) prefs.defaultRatio else AspectRatioMode.FIT,
-            activeDrawer = PlayerDrawerRoute.NONE,
-            abRepeatStartMs = null,
-            abRepeatEndMs = null
-        )
+        if (!preserveUiControls) {
+            _uiState.value = _uiState.value.copy(
+                currentMedia = entry,
+                isAudioOnlyMode = forceAudioMode || entry.mediaType == MediaType.AUDIO,
+                activeAspectRatio = if (prefs.rememberRatio) prefs.defaultRatio else AspectRatioMode.FIT,
+                activeDrawer = PlayerDrawerRoute.NONE,
+                abRepeatStartMs = null,
+                abRepeatEndMs = null
+            )
+        }
 
         if (player != null) {
             val mediaItems = queue.map { buildMediaItem(it) }
             player.setMediaItems(mediaItems, startIndex, entry.lastPositionMs)
-            val speed = if (prefs.rememberSpeed) prefs.defaultSpeed else 1.0f
+            val speed = if (preserveUiControls) {
+                _uiState.value.playbackSpeed
+            } else if (prefs.rememberSpeed) {
+                prefs.defaultSpeed
+            } else 1.0f
             player.setPlaybackSpeed(speed)
             applyRepeatModeToPlayer(player, _uiState.value.repeatMode)
             player.prepare()
@@ -533,6 +616,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.value = _uiState.value.copy(isControlsVisible = visible)
     }
 
+    fun handleVideoSurfaceTap() {
+        val current = _uiState.value
+        if (current.activeDrawer != PlayerDrawerRoute.NONE) {
+            _uiState.value = current.copy(activeDrawer = PlayerDrawerRoute.NONE)
+        } else {
+            _uiState.value = current.copy(isControlsVisible = !current.isControlsVisible)
+        }
+    }
+
     fun openDrawer(route: PlayerDrawerRoute) {
         _uiState.value = _uiState.value.copy(activeDrawer = route)
     }
@@ -605,26 +697,68 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setDecoders(videoMode: DecoderMode, audioMode: DecoderMode) {
+        viewModelScope.launch {
+            preferencesRepository.update {
+                it.copy(decoderMode = videoMode, audioDecoderMode = audioMode)
+            }
+        }
+        val controller = _playerFlow.value as? MediaController
+        if (controller != null) {
+            val args = Bundle().apply {
+                putString("videoMode", videoMode.name)
+                putString("audioMode", audioMode.name)
+            }
+            controller.sendCustomCommand(
+                SessionCommand(AuraPlaybackService.ACTION_REBUILD_DECODER, Bundle.EMPTY),
+                args
+            )
+        }
+        showToast("Video: ${videoMode.shortTag} • Audio: ${audioMode.shortTag}")
+    }
+
     fun selectAudioTrack(option: TrackOptionUi) {
         val player = _playerFlow.value ?: return
         val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
-            .build()
+
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex)))
+            .setPreferredAudioLanguage(option.languageCode)
+
+        player.trackSelectionParameters = builder.build()
+
+        // Mark immediate UI feedback while ExoPlayer completes track transition
+        _uiState.value = _uiState.value.copy(
+            audioTracks = _uiState.value.audioTracks.map { track ->
+                track.copy(isSelected = track.id == option.id)
+            },
+            audioTrackInfo = option.subLabel
+        )
+
+        if (!option.isSupported && preferencesFlow.value.audioDecoderMode != DecoderMode.SOFTWARE) {
+            setDecoders(preferencesFlow.value.decoderMode, DecoderMode.SOFTWARE)
+            showToast("Audio: ${option.label} (SW Decoder activated)")
+        } else {
+            showToast("Audio: ${option.label}")
+        }
     }
 
     fun selectSubtitleTrack(option: TrackOptionUi?) {
         val player = _playerFlow.value ?: return
         if (option == null) {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
             _uiState.value = _uiState.value.copy(subtitlesEnabled = false)
         } else {
             val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+                .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex)))
                 .build()
             _uiState.value = _uiState.value.copy(subtitlesEnabled = true)
         }
@@ -702,22 +836,94 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setVisualEnhancerPreset(preset: VisualEnhancerPreset) {
-        _uiState.value = _uiState.value.copy(
-            customContrast = preset.contrast,
-            customSaturation = preset.saturation,
-            customBrightnessShift = preset.brightness
+        val config = VisualEnhancerConfig(
+            preset = preset,
+            aiUpscale = preset.aiUpscale,
+            sharpness = preset.sharpness,
+            noiseReduction = preset.noiseReduction,
+            hdrBoost = preset.hdrBoost,
+            memcLevel = preset.memcLevel,
+            contrast = preset.contrast,
+            saturation = preset.saturation,
+            brightnessShift = preset.brightness,
+            warmth = preset.warmth,
+            tintCyan = preset.tintCyan
         )
-        viewModelScope.launch {
-            preferencesRepository.update { it.copy(activeVisualPreset = preset) }
-        }
+        applyVisualEnhancerConfig(config, persist = preferencesFlow.value.visualEnhancerApplyToAll)
+        showToast("Enhancer: ${preset.label}")
     }
 
     fun setCustomColorTuning(contrast: Float, saturation: Float, brightnessShift: Float) {
-        _uiState.value = _uiState.value.copy(
-            customContrast = contrast.coerceIn(0.6f, 1.6f),
-            customSaturation = saturation.coerceIn(0f, 1.8f),
-            customBrightnessShift = brightnessShift.coerceIn(-40f, 40f)
+        val current = _uiState.value.enhancerConfig
+        applyVisualEnhancerConfig(
+            current.copy(
+                contrast = contrast.coerceIn(0.6f, 1.6f),
+                saturation = saturation.coerceIn(0f, 1.8f),
+                brightnessShift = brightnessShift.coerceIn(-40f, 40f)
+            ),
+            persist = preferencesFlow.value.visualEnhancerApplyToAll
         )
+    }
+
+    fun updateEnhancerFeatures(
+        aiUpscale: Float = _uiState.value.enhancerConfig.aiUpscale,
+        sharpness: Float = _uiState.value.enhancerConfig.sharpness,
+        noiseReduction: Float = _uiState.value.enhancerConfig.noiseReduction,
+        hdrBoost: Float = _uiState.value.enhancerConfig.hdrBoost,
+        memcLevel: Float = _uiState.value.enhancerConfig.memcLevel,
+        contrast: Float = _uiState.value.enhancerConfig.contrast,
+        saturation: Float = _uiState.value.enhancerConfig.saturation,
+        brightnessShift: Float = _uiState.value.enhancerConfig.brightnessShift
+    ) {
+        val current = _uiState.value.enhancerConfig
+        applyVisualEnhancerConfig(
+            current.copy(
+                aiUpscale = aiUpscale.coerceIn(0f, 1f),
+                sharpness = sharpness.coerceIn(0f, 1f),
+                noiseReduction = noiseReduction.coerceIn(0f, 1f),
+                hdrBoost = hdrBoost.coerceIn(0f, 1f),
+                memcLevel = memcLevel.coerceIn(0f, 1f),
+                contrast = contrast.coerceIn(0.6f, 1.6f),
+                saturation = saturation.coerceIn(0f, 1.8f),
+                brightnessShift = brightnessShift.coerceIn(-40f, 40f)
+            ),
+            persist = preferencesFlow.value.visualEnhancerApplyToAll
+        )
+    }
+
+    fun toggleSplitCompare() {
+        _uiState.value = _uiState.value.copy(splitCompareEnabled = !_uiState.value.splitCompareEnabled)
+    }
+
+    private fun applyVisualEnhancerConfig(config: VisualEnhancerConfig, persist: Boolean) {
+        app.visualEnhancerController.updateConfig(config)
+        _uiState.value = _uiState.value.copy(
+            enhancerConfig = config,
+            customContrast = config.contrast,
+            customSaturation = config.saturation,
+            customBrightnessShift = config.brightnessShift
+        )
+        (_playerFlow.value as? MediaController)?.sendCustomCommand(
+            SessionCommand(AuraPlaybackService.ACTION_SYNC_VISUAL_EFFECTS, Bundle.EMPTY),
+            Bundle.EMPTY
+        )
+        if (persist) {
+            viewModelScope.launch {
+                preferencesRepository.update {
+                    it.copy(
+                        activeVisualPreset = config.preset,
+                        enhancerAiUpscale = config.aiUpscale,
+                        enhancerSharpness = config.sharpness,
+                        enhancerNoiseReduction = config.noiseReduction,
+                        enhancerHdrBoost = config.hdrBoost,
+                        enhancerMemcLevel = config.memcLevel,
+                        enhancerContrast = config.contrast,
+                        enhancerSaturation = config.saturation,
+                        enhancerBrightnessShift = config.brightnessShift
+                    )
+                }
+            }
+        }
     }
 
     fun setVisualizerTheme(theme: VisualizerTheme) {

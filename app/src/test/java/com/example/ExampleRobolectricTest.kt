@@ -12,11 +12,16 @@ import android.database.MatrixCursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -26,12 +31,17 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.audio.SpatialAudioEngine
 import com.example.audio.SpectrumAnalyzerProcessor
 import com.example.data.local.AuraDatabase
+import com.example.data.model.DecoderMode
+import com.example.data.model.EqPresetsCatalog
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.data.model.PlayerPreferences
 import com.example.data.model.ReverbRoomMode
+import com.example.data.model.VisualEnhancerConfig
+import com.example.data.model.VisualEnhancerPreset
 import com.example.data.repository.MediaRepository
 import com.example.media.AuraDownloadUtil
+import com.example.media.AuraMediaCodecSelector
 import com.example.media.AuraPlaybackService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -77,6 +87,17 @@ class ExampleRobolectricTest {
         assertEquals("Reverb must default to NONE to avoid noise", ReverbRoomMode.NONE, engine.state.value.reverbMode)
         assertTrue("Auto-rotate must default to true", PlayerPreferences().autoRotateEnabled)
 
+        // Verify 16-band EQ supports full +/- 15 dB range matching UI spline & faders
+        engine.updateBand(0, 14.5f)
+        assertEquals(14.5f, engine.state.value.bandsDb[0], 0.01f)
+        engine.updateBand(1, -18.0f)
+        assertEquals(-15.0f, engine.state.value.bandsDb[1], 0.01f)
+        val imaxPreset = EqPresetsCatalog.builtInPresets.first { it.id == "imax_theater" }
+        engine.applyPreset(imaxPreset)
+        assertEquals("imax_theater", engine.state.value.activePresetId)
+        engine.resetFlat()
+        assertEquals("flat_reference", engine.state.value.activePresetId)
+
         // Verify SpectrumAnalyzerProcessor performs bit-exact passthrough without mutating audio
         val analyzer = SpectrumAnalyzerProcessor()
         analyzer.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
@@ -93,6 +114,39 @@ class ExampleRobolectricTest {
         val actualOut = ByteArray(outBuf.remaining())
         outBuf.get(actualOut)
         assertTrue("SpectrumAnalyzerProcessor must pass PCM samples identically", expectedCopy.contentEquals(actualOut))
+
+        // Verify DecoderMode + AuraMediaCodecSelector helpers
+        assertEquals(DecoderMode.HW_PLUS, PlayerPreferences().decoderMode)
+        assertEquals(DecoderMode.HW_PLUS, PlayerPreferences().audioDecoderMode)
+        assertTrue(AuraMediaCodecSelector.isSoftwareCodecName("c2.android.aac.decoder"))
+        assertTrue(AuraMediaCodecSelector.isSoftwareCodecName("OMX.google.h264.decoder"))
+        assertFalse(AuraMediaCodecSelector.isSoftwareCodecName("c2.qti.avc.decoder"))
+        assertTrue(AuraMediaCodecSelector.formatDecoderDisplay("c2.android.mp3.decoder").contains("(SW)"))
+        assertTrue(AuraMediaCodecSelector.formatDecoderDisplay("c2.qti.hevc.decoder").contains("(HW)"))
+
+        // Verify Visual Enhancer presets & VisualEnhancerConfig activation flags
+        val originalCfg = VisualEnhancerConfig(preset = VisualEnhancerPreset.ORIGINAL)
+        assertFalse(originalCfg.hasSpatialEnhancement)
+        assertFalse(originalCfg.hasMemc)
+        assertFalse(originalCfg.isAnyActive)
+
+        val aiUpscaleCfg = VisualEnhancerConfig(
+            preset = VisualEnhancerPreset.AI_UPSCALE,
+            aiUpscale = VisualEnhancerPreset.AI_UPSCALE.aiUpscale,
+            sharpness = VisualEnhancerPreset.AI_UPSCALE.sharpness,
+            noiseReduction = VisualEnhancerPreset.AI_UPSCALE.noiseReduction,
+            hdrBoost = VisualEnhancerPreset.AI_UPSCALE.hdrBoost,
+            memcLevel = VisualEnhancerPreset.AI_UPSCALE.memcLevel
+        )
+        assertTrue(aiUpscaleCfg.hasSpatialEnhancement)
+        assertTrue(aiUpscaleCfg.isAnyActive)
+
+        val memcCfg = VisualEnhancerConfig(
+            preset = VisualEnhancerPreset.MEMC_SMOOTH,
+            memcLevel = VisualEnhancerPreset.MEMC_SMOOTH.memcLevel
+        )
+        assertTrue(memcCfg.hasMemc)
+        assertTrue(memcCfg.isAnyActive)
     }
 
     @Test
@@ -107,7 +161,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `launch main activity verify storage card voice clarity studio and player auto rotate`() {
+    fun `launch main activity verify storage card voice clarity studio and all player functions`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val serviceController = Robolectric.buildService(AuraPlaybackService::class.java).create()
         try {
@@ -141,12 +195,27 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("settings_dolby_atmos_switch").assertExists()
             composeRule.onNodeWithTag("settings_voice_clarity_switch").assertExists()
             composeRule.onNodeWithTag("settings_grant_storage_button").performScrollTo().assertExists()
+
+            // Verify Cloud Stream URL dialog validation
+            composeRule.onNodeWithTag("settings_add_stream_button").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("cloud_stream_confirm_button").performClick()
+            composeRule.onNodeWithText("Enter a valid http:// or https:// media URL").assertIsDisplayed()
+            composeRule.onNodeWithText("Cancel").performClick()
+            composeRule.waitForIdle()
+
             composeRule.onNodeWithTag("settings_auto_rotate_switch").performScrollTo().assertExists()
             composeRule.onNodeWithTag("settings_time_battery_switch").performScrollTo().assertExists()
             composeRule.onNodeWithTag("settings_time_pos_BOTTOM").performScrollTo().performClick()
             composeRule.onNodeWithTag("settings_time_pos_TOP").performScrollTo().performClick()
             composeRule.onNodeWithTag("settings_subtitle_size_slider").performScrollTo().assertExists()
             composeRule.onNodeWithTag("settings_subtitle_color_CYAN").performScrollTo().performClick()
+
+            // Verify Video & Audio Decoder toggles in Settings
+            composeRule.onNodeWithTag("settings_video_decoder_SOFTWARE").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings_audio_decoder_SOFTWARE").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings_video_decoder_HW_PLUS").performScrollTo().performClick()
+            composeRule.onNodeWithTag("settings_audio_decoder_HW_PLUS").performScrollTo().performClick()
 
             // Open 3D Speakers & 8/16-Band EQ Studio from Settings
             composeRule.onNodeWithTag("settings_open_3d_studio").performScrollTo().performClick()
@@ -179,8 +248,14 @@ class ExampleRobolectricTest {
 
             fun ensureControlVisible(tag: String) {
                 if (composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) {
-                    composeRule.onNodeWithTag("video_gesture_surface").performClick()
+                    composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
+                        down(center)
+                        advanceEventTime(20L)
+                        up()
+                    }
                     composeRule.mainClock.advanceTimeBy(450L)
+                    Shadows.shadowOf(android.os.Looper.getMainLooper())
+                        .idleFor(java.time.Duration.ofMillis(450L))
                     composeRule.waitForIdle()
                 }
                 composeRule.waitUntil(timeoutMillis = 3_000L) {
@@ -195,6 +270,86 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("subtitle_size_increase").performClick()
             composeRule.onNodeWithTag("subtitle_color_YELLOW").performClick()
             composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify GPU Visual Enhancer drawer (AI Upscale, HDR, MEMC, Sharpness, Denoise, Compare)
+            ensureControlVisible("player_enhancer_button")
+            composeRule.onNodeWithTag("player_enhancer_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("enhancer_preset_AI_UPSCALE").assertExists().performClick()
+            composeRule.onNodeWithTag("enhancer_preset_MEMC_SMOOTH").performScrollTo().performClick()
+            composeRule.onNodeWithTag("enhancer_split_compare_button").performClick()
+            composeRule.onNodeWithTag("enhancer_upscale_slider").assertExists()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify Audio Track & Audio Decoder drawer
+            ensureControlVisible("player_audio_track_button")
+            composeRule.onNodeWithTag("player_audio_track_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("audio_decoder_SOFTWARE").assertExists().performClick()
+            composeRule.onNodeWithTag("audio_decoder_HW_PLUS").assertExists().performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify Playback Speed drawer
+            ensureControlVisible("player_speed_pill")
+            composeRule.onNodeWithTag("player_speed_pill").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("2x").performClick()
+            composeRule.onNodeWithText("1x").performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify Queue drawer
+            ensureControlVisible("player_queue_pill")
+            composeRule.onNodeWithTag("player_queue_pill").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Loop All").performClick()
+            composeRule.onNodeWithText("Sequence").performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify Tools (Brightness/Volume/Decoders/Clock Position/Properties) drawer
+            ensureControlVisible("player_tools_pill")
+            composeRule.onNodeWithTag("player_tools_pill").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("video_decoder_SOFTWARE").performScrollTo().performClick()
+            composeRule.onNodeWithTag("video_decoder_HW_PLUS").performScrollTo().performClick()
+            composeRule.onNodeWithTag("tools_time_pos_BOTTOM").performScrollTo().performClick()
+            composeRule.onNodeWithTag("tools_time_pos_TOP").performScrollTo().performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify More Options -> A-B Repeat, Bookmarks, Sleep Timer
+            ensureControlVisible("player_more_button")
+            composeRule.onNodeWithTag("player_more_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("more_option_ab_repeat").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Set Point A").performClick()
+            composeRule.onNodeWithText("Clear AB Loop").performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("more_option_bookmarks").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Bookmark Current Timestamp").performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("more_option_timer").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("15 min").performScrollTo().performClick()
+            composeRule.onNodeWithText("Off").performScrollTo().performClick()
+            composeRule.onNodeWithTag("drawer_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Verify 3D Audio Mode Turntable & Visualizer Themes + Back to Video
+            ensureControlVisible("player_audio_mode_pill")
+            composeRule.onNodeWithTag("player_audio_mode_pill").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("visualizer_theme_CYBER_BARS_3D").performClick()
+            composeRule.onNodeWithTag("visualizer_theme_ATMOS_SOUNDFIELD").performClick()
+            composeRule.onNodeWithTag("back_to_video_button").performClick()
             composeRule.waitForIdle()
 
             // Verify Screen Lock freezes Auto-Rotate and keeps Time & Battery visible

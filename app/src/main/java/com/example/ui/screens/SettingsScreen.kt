@@ -624,7 +624,7 @@ fun SettingsScreen(
                     Text("Video Decoder", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         DecoderMode.entries.forEach { mode ->
                             val selected = preferences.decoderMode == mode
@@ -637,15 +637,70 @@ fun SettingsScreen(
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable {
-                                        viewModel.updatePreferences { it.copy(decoderMode = mode) }
+                                        viewModel.setDecoders(mode, preferences.audioDecoderMode)
                                     }
+                                    .testTag("settings_video_decoder_${mode.name}")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
                                     Text(
-                                        text = mode.label,
+                                        text = mode.shortTag,
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (selected) ObsidianBlack else TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = mode.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) ObsidianBlack.copy(alpha = 0.8f) else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Audio Decoder", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DecoderMode.entries.forEach { mode ->
+                            val selected = preferences.audioDecoderMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) SpatialCyan else ObsidianCard,
+                                border = BorderStroke(1.dp, if (selected) SpatialCyan else GlassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        viewModel.setDecoders(preferences.decoderMode, mode)
+                                    }
+                                    .testTag("settings_audio_decoder_${mode.name}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = mode.shortTag,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) ObsidianBlack else TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (mode == DecoderMode.SOFTWARE) "Multi-Audio SW" else mode.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) ObsidianBlack.copy(alpha = 0.8f) else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -801,6 +856,12 @@ private fun SettingsAddCloudStreamDialog(
     var isVideo by remember { mutableStateOf(true) }
     var resolution by remember { mutableStateOf("4K UHD") }
     var atmos by remember { mutableStateOf(true) }
+    var showUrlError by remember { mutableStateOf(false) }
+
+    val trimmedUrl = url.trim()
+    val isValidUrl = (trimmedUrl.startsWith("http://", ignoreCase = true) ||
+        trimmedUrl.startsWith("https://", ignoreCase = true)) &&
+        trimmedUrl.substringAfter("://").isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -813,13 +874,22 @@ private fun SettingsAddCloudStreamDialog(
                     onValueChange = { title = it },
                     label = { Text("Stream Title") },
                     singleLine = true,
-                    placeholder = { Text("e.g. 4K Atmos Demo") }
+                    placeholder = { Text("e.g. 4K Atmos Demo") },
+                    modifier = Modifier.testTag("cloud_stream_title_input")
                 )
                 OutlinedTextField(
                     value = url,
-                    onValueChange = { url = it },
+                    onValueChange = {
+                        url = it
+                        if (showUrlError) showUrlError = false
+                    },
                     label = { Text("Stream URL (MP4 / HLS / DASH / MP3)") },
-                    singleLine = true
+                    singleLine = true,
+                    isError = showUrlError && !isValidUrl,
+                    supportingText = if (showUrlError && !isValidUrl) {
+                        { Text("Enter a valid http:// or https:// media URL") }
+                    } else null,
+                    modifier = Modifier.testTag("cloud_stream_url_input")
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -867,16 +937,19 @@ private fun SettingsAddCloudStreamDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                    if (isValidUrl) {
                         onAdd(
-                            title,
-                            url,
+                            title.trim(),
+                            trimmedUrl,
                             if (isVideo) MediaType.VIDEO else MediaType.AUDIO,
                             if (isVideo) resolution else "Hi-Res Audio",
                             atmos
                         )
+                    } else {
+                        showUrlError = true
                     }
                 },
+                modifier = Modifier.testTag("cloud_stream_confirm_button"),
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBlack)
             ) {
                 Text("Stream Now")

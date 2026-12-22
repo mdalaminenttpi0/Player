@@ -7,12 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
+import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.OrientationEventListener
 import android.view.PixelCopy
 import android.view.WindowManager
@@ -61,6 +61,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -106,9 +107,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,11 +121,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -142,6 +145,7 @@ import com.example.R
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.DecoderMode
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MediaType
 import com.example.data.model.PlayerPreferences
@@ -154,6 +158,7 @@ import com.example.ui.PlayerViewModel
 import com.example.ui.components.PlayerOverlayDrawerHost
 import com.example.ui.components.Visualizer3DStage
 import com.example.ui.formatTime
+import com.example.video.AuraRuntimeVideoEffect
 import com.example.ui.theme.AtmosGold
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
@@ -223,6 +228,43 @@ fun PlayerScreen(
         }
         onDispose {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Request highest display refresh rate when MEMC motion smoothing is active
+    DisposableEffect(uiState.enhancerConfig.hasMemc, activity) {
+        val win = activity?.window
+        if (win != null && uiState.enhancerConfig.hasMemc) {
+            val lp = win.attributes
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val display = runCatching { view.display }.getOrNull()
+                    ?: context.getSystemService(DisplayManager::class.java)
+                        ?.getDisplay(Display.DEFAULT_DISPLAY)
+                val modes = runCatching { display?.supportedModes }.getOrNull()
+                val activeMode = runCatching { display?.mode }.getOrNull()
+                val bestMode = modes
+                    ?.filter { activeMode == null || (it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight) }
+                    ?.maxByOrNull { it.refreshRate }
+                    ?: modes?.maxByOrNull { it.refreshRate }
+                if (bestMode != null) {
+                    lp.preferredDisplayModeId = bestMode.modeId
+                    lp.preferredRefreshRate = bestMode.refreshRate
+                    win.attributes = lp
+                }
+            } else {
+                lp.preferredRefreshRate = 120f
+                win.attributes = lp
+            }
+        }
+        onDispose {
+            if (win != null) {
+                val lp = win.attributes
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    lp.preferredDisplayModeId = 0
+                }
+                lp.preferredRefreshRate = 0f
+                win.attributes = lp
+            }
         }
     }
 
@@ -392,13 +434,7 @@ fun PlayerScreen(
                         // Auto-clear handled by LaunchedEffect(activeHud)
                     }
                 },
-                onSingleTap = {
-                    if (uiState.activeDrawer != PlayerDrawerRoute.NONE) {
-                        viewModel.closeDrawer()
-                    } else {
-                        viewModel.setControlsVisible(!uiState.isControlsVisible)
-                    }
-                },
+                onSingleTap = { viewModel.handleVideoSurfaceTap() },
                 onDoubleTapLeft = {
                     if (!uiState.isControlsLocked) {
                         viewModel.seekBy(-10_000L)
@@ -480,6 +516,7 @@ fun PlayerScreen(
                 },
                 onCast = onOpenAudioOutputPicker,
                 onOpenVisualEnhancer = { viewModel.openDrawer(PlayerDrawerRoute.VISUAL_ENHANCER) },
+                onOpenAudioTrack = { viewModel.openDrawer(PlayerDrawerRoute.AUDIO_TRACK) },
                 onOpenSubtitles = { viewModel.openDrawer(PlayerDrawerRoute.SUBTITLE) },
                 onOpenQueue = { viewModel.openDrawer(PlayerDrawerRoute.QUEUE) },
                 onOpenMore = { viewModel.openDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
@@ -629,6 +666,13 @@ fun PlayerScreen(
                     onAspectRatioChange = { viewModel.setAspectRatio(it) },
                     onVisualPresetChange = { viewModel.setVisualEnhancerPreset(it) },
                     onCustomColorTuning = { c, s, b -> viewModel.setCustomColorTuning(c, s, b) },
+                    onEnhancerFeaturesChange = { ai, sh, nr, hdr, memc, c, s, b ->
+                        viewModel.updateEnhancerFeatures(ai, sh, nr, hdr, memc, c, s, b)
+                    },
+                    onToggleSplitCompare = { viewModel.toggleSplitCompare() },
+                    onDecoderModesChange = { videoMode, audioMode ->
+                        viewModel.setDecoders(videoMode, audioMode)
+                    },
                     onBrightnessChange = { viewModel.setBrightnessPercent(it) },
                     onVolumeBoostChange = { viewModel.setVolumeBoostPercent(it) },
                     onShareCurrent = {
@@ -707,6 +751,13 @@ fun PlayerScreen(
                         onAspectRatioChange = { viewModel.setAspectRatio(it) },
                         onVisualPresetChange = { viewModel.setVisualEnhancerPreset(it) },
                         onCustomColorTuning = { c, s, b -> viewModel.setCustomColorTuning(c, s, b) },
+                        onEnhancerFeaturesChange = { ai, sh, nr, hdr, memc, c, s, b ->
+                            viewModel.updateEnhancerFeatures(ai, sh, nr, hdr, memc, c, s, b)
+                        },
+                        onToggleSplitCompare = { viewModel.toggleSplitCompare() },
+                        onDecoderModesChange = { videoMode, audioMode ->
+                            viewModel.setDecoders(videoMode, audioMode)
+                        },
                         onBrightnessChange = { viewModel.setBrightnessPercent(it) },
                         onVolumeBoostChange = { viewModel.setVolumeBoostPercent(it) },
                         onShareCurrent = {
@@ -767,181 +818,58 @@ private fun VideoPlaybackSurfaceLayer(
         uiState.videoWidth.toFloat() / uiState.videoHeight.toFloat()
     } else 16f / 9f
 
-    val colorMatrix = remember(
-        uiState.customContrast,
-        uiState.customSaturation,
-        uiState.customBrightnessShift,
-        visualPreset
-    ) {
-        ColorMatrix().apply {
-            setSaturation(uiState.customSaturation)
-            val c = uiState.customContrast
-            val b = uiState.customBrightnessShift + (1f - c) * 128f
-            val rShift = visualPreset.warmth * 0.7f
-            val bShift = visualPreset.tintCyan * 0.7f
-            postConcat(
-                ColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, b + rShift,
-                        0f, c, 0f, 0f, b,
-                        0f, 0f, c, 0f, b + bShift,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
-        }
-    }
+    var surfaceWidthPx by remember { mutableIntStateOf(0) }
 
     var latestScale by remember { mutableFloatStateOf(pinchScale) }
     var latestPan by remember { mutableStateOf(panOffset) }
     latestScale = pinchScale
     latestPan = panOffset
 
+    val currentOnSingleTap by rememberUpdatedState(onSingleTap)
+    val currentOnDoubleTapLeft by rememberUpdatedState(onDoubleTapLeft)
+    val currentOnDoubleTapRight by rememberUpdatedState(onDoubleTapRight)
+    val currentOnDoubleTapCenter by rememberUpdatedState(onDoubleTapCenter)
+    val currentOnLongPressStart by rememberUpdatedState(onLongPressStart)
+    val currentOnLongPressEnd by rememberUpdatedState(onLongPressEnd)
+    val currentOnPinchTransform by rememberUpdatedState(onPinchTransform)
+    val currentOnPinchEnd by rememberUpdatedState(onPinchEnd)
+    val currentOnBrightnessDrag by rememberUpdatedState(onBrightnessDrag)
+    val currentOnVolumeDrag by rememberUpdatedState(onVolumeDrag)
+    val currentOnHorizontalSeekStart by rememberUpdatedState(onHorizontalSeekStart)
+    val currentOnHorizontalSeekDelta by rememberUpdatedState(onHorizontalSeekDelta)
+    val currentOnHorizontalSeekEnd by rememberUpdatedState(onHorizontalSeekEnd)
+    val currentOnVerticalDragEnd by rememberUpdatedState(onVerticalDragEnd)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
-            .background(Color.Black)
-            .testTag("video_gesture_surface")
-            .pointerInput(uiState.isControlsLocked, longPressVibration) {
-                detectTapGestures(
-                    onTap = { onSingleTap() },
-                    onDoubleTap = { offset ->
-                        val third = size.width / 3f
-                        when {
-                            offset.x < third -> onDoubleTapLeft()
-                            offset.x > third * 2f -> onDoubleTapRight()
-                            else -> onDoubleTapCenter()
-                        }
-                    },
-                    onLongPress = { onLongPressStart() },
-                    onPress = {
-                        tryAwaitRelease()
-                        onLongPressEnd()
-                    }
-                )
-            }
-            .pointerInput(uiState.isControlsLocked) {
-                awaitEachGesture {
-                    val firstDown = awaitFirstDown(requireUnconsumed = false)
-                    if (uiState.isControlsLocked) return@awaitEachGesture
-
-                    var isTransform = false
-                    var isHorizontalDrag: Boolean? = null
-                    var dragSlopPassed = false
-                    var accumDelta = Offset.Zero
-                    var dragAccumY = 0f
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-
-                        if (pressed.size >= 2) {
-                            if (!isTransform) {
-                                isTransform = true
-                                if (isHorizontalDrag == true) {
-                                    onHorizontalSeekEnd()
-                                }
-                                isHorizontalDrag = null
-                            }
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val nextScale = (latestScale * zoomChange).coerceIn(0.25f, 8.0f)
-                            val nextPan = if (nextScale <= 1.02f) {
-                                Offset.Zero
-                            } else {
-                                val maxX = (size.width * (nextScale - 1f)) * 0.5f
-                                val maxY = (size.height * (nextScale - 1f)) * 0.5f
-                                Offset(
-                                    x = (latestPan.x + panChange.x).coerceIn(-maxX, maxX),
-                                    y = (latestPan.y + panChange.y).coerceIn(-maxY, maxY)
-                                )
-                            }
-                            latestScale = nextScale
-                            latestPan = nextPan
-                            onPinchTransform(nextScale, nextPan)
-                            event.changes.forEach { it.consume() }
-                        } else if (!isTransform) {
-                            val change = pressed.first()
-                            val delta = change.position - change.previousPosition
-                            accumDelta += delta
-
-                            if (!dragSlopPassed) {
-                                if (abs(accumDelta.x) > 12f || abs(accumDelta.y) > 12f) {
-                                    dragSlopPassed = true
-                                }
-                            }
-
-                            if (dragSlopPassed) {
-                                if (latestScale > 1.02f) {
-                                    // Pan zoomed video smoothly with one finger
-                                    val maxX = (size.width * (latestScale - 1f)) * 0.5f
-                                    val maxY = (size.height * (latestScale - 1f)) * 0.5f
-                                    val nextPan = Offset(
-                                        x = (latestPan.x + delta.x).coerceIn(-maxX, maxX),
-                                        y = (latestPan.y + delta.y).coerceIn(-maxY, maxY)
-                                    )
-                                    latestPan = nextPan
-                                    onPinchTransform(latestScale, nextPan)
-                                    change.consume()
-                                } else {
-                                    change.consume()
-                                    if (isHorizontalDrag == null) {
-                                        if (abs(accumDelta.x) > abs(accumDelta.y) + 4f) {
-                                            isHorizontalDrag = true
-                                            onHorizontalSeekStart()
-                                        } else if (abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
-                                            isHorizontalDrag = false
-                                        }
-                                    }
-                                    if (isHorizontalDrag == true) {
-                                        val deltaMs = (delta.x * 160f).toLong()
-                                        onHorizontalSeekDelta(deltaMs)
-                                    } else if (isHorizontalDrag == false) {
-                                        dragAccumY += -delta.y
-                                        val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
-                                        if (abs(dragAccumY) >= stepThreshold) {
-                                            val steps = (dragAccumY / stepThreshold).toInt()
-                                            dragAccumY -= steps * stepThreshold
-                                            if (firstDown.position.x < size.width / 2f) {
-                                                onBrightnessDrag(steps)
-                                            } else {
-                                                onVolumeDrag(steps * 2)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (isTransform) {
-                        onPinchEnd()
-                    } else if (isHorizontalDrag == true) {
-                        onHorizontalSeekEnd()
-                    } else if (isHorizontalDrag == false) {
-                        onVerticalDragEnd()
-                    }
-                }
-            },
+            .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
+        val enhancerConfig = uiState.enhancerConfig
+        val splitPixelX = if (uiState.splitCompareEnabled && surfaceWidthPx > 0) {
+            surfaceWidthPx * 0.5f
+        } else 0f
+
         val surfaceModifier = when (uiState.activeAspectRatio) {
             AspectRatioMode.FIT, AspectRatioMode.ORIGINAL -> Modifier.aspectRatio(videoRatio)
             AspectRatioMode.FILL, AspectRatioMode.STRETCH -> Modifier.fillMaxSize()
             else -> Modifier.aspectRatio(uiState.activeAspectRatio.ratioValue ?: videoRatio)
-        }.graphicsLayer {
-            scaleX = pinchScale
-            scaleY = pinchScale
-            translationX = panOffset.x
-            translationY = panOffset.y
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                renderEffect = android.graphics.RenderEffect
-                    .createColorFilterEffect(ColorMatrixColorFilter(colorMatrix))
-                    .asComposeRenderEffect()
-            }
         }
+            .onSizeChanged { surfaceWidthPx = it.width }
+            .graphicsLayer {
+                scaleX = pinchScale
+                scaleY = pinchScale
+                translationX = panOffset.x
+                translationY = panOffset.y
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    renderEffect = AuraRuntimeVideoEffect.createComposeRenderEffect(
+                        config = enhancerConfig,
+                        splitCompareRatio = splitPixelX
+                    )
+                }
+            }
 
         if (player != null) {
             PlayerSurface(
@@ -951,16 +879,177 @@ private fun VideoPlaybackSurfaceLayer(
             )
         }
 
-        // Subtle fallback color tint layer on API < 31 for Visual Enhancer
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && visualPreset != VisualEnhancerPreset.ORIGINAL) {
-            val tint = when (visualPreset) {
-                VisualEnhancerPreset.ARCTIC_BLUE -> Color(0x1E00B4DB)
-                VisualEnhancerPreset.WARM_GLOW -> Color(0x20FF9800)
-                VisualEnhancerPreset.CINEMATIC -> Color(0x1A8D6E63)
-                VisualEnhancerPreset.DOLBY_VISION_3D -> Color(0x1800D07E)
-                else -> Color(0x12FFFFFF)
+        // Transparent gesture overlay sitting ABOVE PlayerSurface so TextureView never swallows taps/pinches
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("video_gesture_surface")
+                .pointerInput(uiState.isControlsLocked, longPressVibration) {
+                    detectTapGestures(
+                        onTap = { currentOnSingleTap() },
+                        onDoubleTap = { offset ->
+                            val third = size.width / 3f
+                            when {
+                                offset.x < third -> currentOnDoubleTapLeft()
+                                offset.x > third * 2f -> currentOnDoubleTapRight()
+                                else -> currentOnDoubleTapCenter()
+                            }
+                        },
+                        onLongPress = { currentOnLongPressStart() },
+                        onPress = {
+                            tryAwaitRelease()
+                            currentOnLongPressEnd()
+                        }
+                    )
+                }
+                .pointerInput(uiState.isControlsLocked) {
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        if (uiState.isControlsLocked) return@awaitEachGesture
+
+                        var isTransform = false
+                        var isHorizontalDrag: Boolean? = null
+                        var dragSlopPassed = false
+                        var accumDelta = Offset.Zero
+                        var dragAccumY = 0f
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+
+                            if (pressed.size >= 2) {
+                                if (!isTransform) {
+                                    isTransform = true
+                                    if (isHorizontalDrag == true) {
+                                        currentOnHorizontalSeekEnd()
+                                    }
+                                    isHorizontalDrag = null
+                                }
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val nextScale = (latestScale * zoomChange).coerceIn(0.25f, 8.0f)
+                                val nextPan = if (nextScale <= 1.02f) {
+                                    Offset.Zero
+                                } else {
+                                    val maxX = (size.width * (nextScale - 1f)) * 0.5f
+                                    val maxY = (size.height * (nextScale - 1f)) * 0.5f
+                                    Offset(
+                                        x = (latestPan.x + panChange.x).coerceIn(-maxX, maxX),
+                                        y = (latestPan.y + panChange.y).coerceIn(-maxY, maxY)
+                                    )
+                                }
+                                latestScale = nextScale
+                                latestPan = nextPan
+                                currentOnPinchTransform(nextScale, nextPan)
+                                event.changes.forEach { it.consume() }
+                            } else if (!isTransform) {
+                                val change = pressed.first()
+                                val delta = change.position - change.previousPosition
+                                accumDelta += delta
+
+                                if (!dragSlopPassed) {
+                                    if (abs(accumDelta.x) > 12f || abs(accumDelta.y) > 12f) {
+                                        dragSlopPassed = true
+                                    }
+                                }
+
+                                if (dragSlopPassed) {
+                                    if (latestScale > 1.02f) {
+                                        val maxX = (size.width * (latestScale - 1f)) * 0.5f
+                                        val maxY = (size.height * (latestScale - 1f)) * 0.5f
+                                        val nextPan = Offset(
+                                            x = (latestPan.x + delta.x).coerceIn(-maxX, maxX),
+                                            y = (latestPan.y + delta.y).coerceIn(-maxY, maxY)
+                                        )
+                                        latestPan = nextPan
+                                        currentOnPinchTransform(latestScale, nextPan)
+                                        change.consume()
+                                    } else {
+                                        change.consume()
+                                        if (isHorizontalDrag == null) {
+                                            if (abs(accumDelta.x) > abs(accumDelta.y) + 4f) {
+                                                isHorizontalDrag = true
+                                                currentOnHorizontalSeekStart()
+                                            } else if (abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
+                                                isHorizontalDrag = false
+                                            }
+                                        }
+                                        if (isHorizontalDrag == true) {
+                                            val deltaMs = (delta.x * 160f).toLong()
+                                            currentOnHorizontalSeekDelta(deltaMs)
+                                        } else if (isHorizontalDrag == false) {
+                                            dragAccumY += -delta.y
+                                            val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
+                                            if (abs(dragAccumY) >= stepThreshold) {
+                                                val steps = (dragAccumY / stepThreshold).toInt()
+                                                dragAccumY -= steps * stepThreshold
+                                                if (firstDown.position.x < size.width / 2f) {
+                                                    currentOnBrightnessDrag(steps)
+                                                } else {
+                                                    currentOnVolumeDrag(steps * 2)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isTransform) {
+                            currentOnPinchEnd()
+                        } else if (isHorizontalDrag == true) {
+                            currentOnHorizontalSeekEnd()
+                        } else if (isHorizontalDrag == false) {
+                            currentOnVerticalDragEnd()
+                        }
+                    }
+                }
+        )
+
+        // Before / After visual split divider overlay when Split Compare is enabled
+        if (uiState.splitCompareEnabled && enhancerConfig.isAnyActive) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(1.5.dp)
+                        .fillMaxHeight()
+                        .background(EmeraldBright.copy(alpha = 0.85f))
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xAA0A0E13),
+                        border = BorderStroke(1.dp, GlassBorder)
+                    ) {
+                        Text(
+                            text = "ORIGINAL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xAA081A14),
+                        border = BorderStroke(1.dp, EmeraldPrimary)
+                    ) {
+                        Text(
+                            text = "AI ENHANCED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldBright,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
-            Box(modifier = Modifier.fillMaxSize().background(tint))
         }
     }
 }
@@ -974,6 +1063,7 @@ private fun VideoControlsOverlay(
     onBack: () -> Unit,
     onCast: () -> Unit,
     onOpenVisualEnhancer: () -> Unit,
+    onOpenAudioTrack: () -> Unit,
     onOpenSubtitles: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenMore: () -> Unit,
@@ -1088,14 +1178,24 @@ private fun VideoControlsOverlay(
                             }
                         }
 
-                        IconButton(onClick = onCast) {
-                            Icon(Icons.Rounded.Cast, contentDescription = stringResource(R.string.cd_cast), tint = TextPrimary)
-                        }
-                        IconButton(onClick = onOpenVisualEnhancer) {
+                        IconButton(
+                            onClick = onOpenVisualEnhancer,
+                            modifier = Modifier.testTag("player_enhancer_button")
+                        ) {
                             Icon(
                                 Icons.Rounded.HighQuality,
                                 contentDescription = stringResource(R.string.cd_visual_enhancer),
-                                tint = if (preferences.activeVisualPreset != VisualEnhancerPreset.ORIGINAL) EmeraldPrimary else TextPrimary
+                                tint = if (uiState.enhancerConfig.isAnyActive || uiState.enhancerConfig.preset != VisualEnhancerPreset.ORIGINAL) EmeraldPrimary else TextPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenAudioTrack,
+                            modifier = Modifier.testTag("player_audio_track_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Audiotrack,
+                                contentDescription = stringResource(R.string.cd_audio_tracks),
+                                tint = if (uiState.audioTracks.size > 1 || preferences.audioDecoderMode == DecoderMode.SOFTWARE) EmeraldPrimary else TextPrimary
                             )
                         }
                         IconButton(
@@ -1104,15 +1204,12 @@ private fun VideoControlsOverlay(
                         ) {
                             Icon(Icons.Rounded.ClosedCaption, contentDescription = stringResource(R.string.cd_subtitles), tint = TextPrimary)
                         }
-                        IconButton(onClick = onOpenQueue) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = stringResource(R.string.cd_queue), tint = TextPrimary)
-                        }
                         IconButton(onClick = onOpenMore, modifier = Modifier.testTag("player_more_button")) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.cd_more_options), tint = TextPrimary)
                         }
                     }
 
-                    // Quick Floating Pills row (Rotate, Mute, Headphones/3D Audio, Speed, EQ, Tools >)
+                    // Quick Floating Pills row (Rotate, Mute, Headphones/3D Audio, Speed, EQ, Queue, Cast, Tools >)
                     Row(
                         modifier = Modifier
                             .padding(start = 8.dp, top = 4.dp)
@@ -1130,7 +1227,8 @@ private fun VideoControlsOverlay(
                         QuickCircleIconPill(
                             Icons.Rounded.Headphones,
                             stringResource(R.string.cd_audio_mode),
-                            onClick = onSwitchToAudioMode
+                            onClick = onSwitchToAudioMode,
+                            modifier = Modifier.testTag("player_audio_mode_pill")
                         )
                         QuickCircleIconPill(
                             Icons.Rounded.Equalizer,
@@ -1140,12 +1238,25 @@ private fun VideoControlsOverlay(
                         )
                         QuickCircleTextPill(
                             text = "${if (uiState.playbackSpeed % 1f == 0f) uiState.playbackSpeed.toInt() else uiState.playbackSpeed}X",
-                            onClick = onOpenSpeed
+                            onClick = onOpenSpeed,
+                            modifier = Modifier.testTag("player_speed_pill")
+                        )
+                        QuickCircleIconPill(
+                            Icons.AutoMirrored.Rounded.QueueMusic,
+                            stringResource(R.string.cd_queue),
+                            onClick = onOpenQueue,
+                            modifier = Modifier.testTag("player_queue_pill")
+                        )
+                        QuickCircleIconPill(
+                            Icons.Rounded.Cast,
+                            stringResource(R.string.cd_cast),
+                            onClick = onCast
                         )
                         QuickCircleIconPill(
                             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             "Display & Boost Tools",
-                            onClick = onOpenTools
+                            onClick = onOpenTools,
+                            modifier = Modifier.testTag("player_tools_pill")
                         )
                         if (abs(pinchScale - 1f) > 0.02f) {
                             QuickCircleTextPill(
@@ -1549,10 +1660,11 @@ private fun CenterGestureHudLayer(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (isLongPressBoosting) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xCC0A1118),
-                border = BorderStroke(1.dp, EmeraldPrimary)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xCC0A1118))
+                    .border(1.dp, EmeraldPrimary, RoundedCornerShape(24.dp))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
@@ -1570,10 +1682,11 @@ private fun CenterGestureHudLayer(
         }
 
         if (activeHud != GestureHudType.NONE) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xCC0B1016),
-                border = BorderStroke(1.dp, GlassBorder)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xCC0B1016))
+                    .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -1607,10 +1720,11 @@ private fun CenterGestureHudLayer(
         }
 
         if (statusMessage != null) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xDD101820),
-                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xDD101820))
+                    .border(1.dp, EmeraldPrimary.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
             ) {
                 Text(
                     text = statusMessage,
@@ -1628,13 +1742,14 @@ private fun QuickCircleIconPill(
     icon: ImageVector,
     description: String,
     highlighted: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = CircleShape,
         color = if (highlighted) EmeraldPrimary.copy(alpha = 0.24f) else Color(0x8810151C),
         border = BorderStroke(1.dp, if (highlighted) EmeraldPrimary else GlassBorder),
-        modifier = Modifier
+        modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
@@ -1738,11 +1853,12 @@ private fun TimeBatteryStatusOverlay(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0x990B1016),
-        border = BorderStroke(1.dp, GlassBorder),
-        modifier = modifier.testTag("time_battery_overlay")
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0x990B1016))
+            .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+            .testTag("time_battery_overlay")
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
