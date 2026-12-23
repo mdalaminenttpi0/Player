@@ -231,6 +231,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun connectMediaController() {
+        val existing = _playerFlow.value as? MediaController
+        if (existing != null && existing.isConnected) return
         if (controllerFuture != null) return
         val sessionToken = SessionToken(app, ComponentName(app, AuraPlaybackService::class.java))
         val future = MediaController.Builder(app, sessionToken).buildAsync()
@@ -244,6 +246,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     pendingPlayRequest?.let { (entry, forceAudio) ->
                         pendingPlayRequest = null
                         playMedia(entry, forceAudio, preserveUiControls = true)
+                    }
+                }.onFailure { err ->
+                    controllerFuture = null
+                    _playerFlow.value = null
+                    if (pendingPlayRequest != null) {
+                        showToast("Connecting playback engine...")
                     }
                 }
             },
@@ -271,9 +279,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val id = mediaItem?.mediaId
                 val entry = libraryFlow.value.firstOrNull { it.id == id }
                 if (entry != null) {
+                    val keepAudioMode = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                        _uiState.value.isAudioOnlyMode
                     _uiState.value = _uiState.value.copy(
                         currentMedia = entry,
-                        isAudioOnlyMode = entry.mediaType == MediaType.AUDIO,
+                        isAudioOnlyMode = keepAudioMode || entry.mediaType == MediaType.AUDIO,
+                        currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = player.duration.coerceAtLeast(0L),
                         currentCues = emptyList(),
                         abRepeatStartMs = null,
                         abRepeatEndMs = null
@@ -306,6 +318,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {
+                    val cfg = _uiState.value.enhancerConfig
+                    if (cfg.hasMemc || cfg.hasSpatialEnhancement) {
+                        applyVisualEnhancerConfig(VisualEnhancerConfig(), persist = false)
+                        player.prepare()
+                        player.play()
+                        showToast("Bypassed GPU video effect for device compatibility")
+                        return
+                    }
+                }
                 val isDecoderFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
@@ -362,7 +384,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos (E-AC3 JOC)"
                             MimeTypes.AUDIO_E_AC3 -> "Dolby Digital Plus (E-AC3)"
                             MimeTypes.AUDIO_AC3 -> "Dolby Digital (AC3)"
-                            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_X -> "DTS Surround"
+                            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, "audio/vnd.dts.hd;profile=uhd" -> "DTS Surround"
                             MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
                             MimeTypes.AUDIO_AAC -> "AAC"
                             MimeTypes.AUDIO_OPUS -> "Opus"
@@ -469,9 +491,40 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         forceAudioMode: Boolean = false,
         preserveUiControls: Boolean = false
     ) {
-        val player = _playerFlow.value
+        val rawPlayer = _playerFlow.value
+        val activePlayer = if (rawPlayer is MediaController && !rawPlayer.isConnected) {
+            _playerFlow.value = null
+            controllerFuture = null
+            null
+        } else {
+            rawPlayer
+        }
+
         val prefs = preferencesFlow.value
-        val queue = libraryFlow.value.ifEmpty { listOf(entry) }
+        val sameTypeAndBucket = libraryFlow.value.filter { item ->
+            item.mediaType == entry.mediaType &&
+                item.sourceType == entry.sourceType &&
+                item.artistOrChannel == entry.artistOrChannel
+        }.ifEmpty {
+            libraryFlow.value.filter { it.mediaType == entry.mediaType }
+        }.ifEmpty {
+            listOf(entry)
+        }
+
+        val rawIdx = sameTypeAndBucket.indexOfFirst { it.id == entry.id }
+        val baseQueue = if (rawIdx >= 0) sameTypeAndBucket else listOf(entry) + sameTypeAndBucket
+        val targetIdx = baseQueue.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+
+        // Window queue around active track (max 40 items) to stay safely below Android Binder IPC 1MB limit
+        val maxWindow = 40
+        val queue = if (baseQueue.size > maxWindow) {
+            val half = maxWindow / 2
+            val start = (targetIdx - half).coerceIn(0, (baseQueue.size - maxWindow).coerceAtLeast(0))
+            val end = (start + maxWindow).coerceAtMost(baseQueue.size)
+            baseQueue.subList(start, end)
+        } else {
+            baseQueue
+        }
         val startIndex = queue.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
 
         if (!preserveUiControls) {
@@ -485,18 +538,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
-        if (player != null) {
+        if (activePlayer != null) {
             val mediaItems = queue.map { buildMediaItem(it) }
-            player.setMediaItems(mediaItems, startIndex, entry.lastPositionMs)
+            val startPosMs = if (entry.lastPositionMs > 0L &&
+                (entry.durationMs <= 0L || entry.lastPositionMs < entry.durationMs - 2_000L)
+            ) {
+                entry.lastPositionMs
+            } else {
+                0L
+            }
+            activePlayer.setMediaItems(mediaItems, startIndex, startPosMs)
             val speed = if (preserveUiControls) {
                 _uiState.value.playbackSpeed
             } else if (prefs.rememberSpeed) {
                 prefs.defaultSpeed
             } else 1.0f
-            player.setPlaybackSpeed(speed)
-            applyRepeatModeToPlayer(player, _uiState.value.repeatMode)
-            player.prepare()
-            player.play()
+            activePlayer.setPlaybackSpeed(speed)
+            applyRepeatModeToPlayer(activePlayer, _uiState.value.repeatMode)
+            activePlayer.playWhenReady = true
+            activePlayer.prepare()
+            activePlayer.play()
         } else {
             pendingPlayRequest = entry to forceAudioMode
             connectMediaController()
@@ -504,8 +565,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun buildMediaItem(entry: MediaEntry): MediaItem {
-        val artwork = entry.thumbnailUri?.let { Uri.parse(it) }
-            ?: Uri.parse("android.resource://${app.packageName}/${com.example.R.drawable.ic_aura_emblem_1797837308343}")
         val builder = MediaItem.Builder()
             .setMediaId(entry.id)
             .setUri(entry.uri)
@@ -515,14 +574,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     .setDisplayTitle(entry.title)
                     .setArtist("${entry.artistOrChannel} • ${entry.resolutionLabel}")
                     .setSubtitle(entry.audioCodecLabel)
-                    .setArtworkUri(artwork)
+                    .apply {
+                        entry.thumbnailUri?.let { setArtworkUri(Uri.parse(it)) }
+                    }
                     .setMediaType(
                         if (entry.mediaType == MediaType.AUDIO) MediaMetadata.MEDIA_TYPE_MUSIC
                         else MediaMetadata.MEDIA_TYPE_VIDEO
                     )
                     .build()
             )
-        entry.mimeType?.let { builder.setMimeType(it) }
+
+        // Only attach explicit adaptive manifest MIME types so progressive local/remote
+        // containers are sniffed cleanly by DefaultExtractorsFactory (never wildcard video/*).
+        val cleanMime = entry.mimeType?.trim()
+        if (cleanMime != null && (
+                cleanMime.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
+                    cleanMime.equals(MimeTypes.APPLICATION_MPD, ignoreCase = true) ||
+                    cleanMime.equals(MimeTypes.APPLICATION_SS, ignoreCase = true)
+                )
+        ) {
+            builder.setMimeType(cleanMime)
+        }
+
         entry.subtitleUri?.let { subUri ->
             val subMime = when {
                 subUri.endsWith(".vtt", true) -> MimeTypes.TEXT_VTT
@@ -991,8 +1064,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 lastEntry = mediaRepository.addLocalUri(uri, null)
             }
             showToast("Added ${uris.size} media file(s) from device")
-            if (uris.size == 1 && lastEntry != null) {
-                playMedia(lastEntry!!)
+            lastEntry?.let { entry ->
+                if (uris.size == 1) {
+                    playMedia(entry)
+                }
             }
         }
     }

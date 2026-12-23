@@ -197,15 +197,13 @@ class AuraPlaybackService : MediaSessionService() {
             )
             setEnableDecoderFallback(true)
             setMediaCodecSelector(AuraMediaCodecSelector(videoMode, audioMode))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && videoMode != DecoderMode.SOFTWARE) {
-                forceEnableMediaCodecAsynchronousQueueing()
-            }
         }
 
         val trackSelector = DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
-                .setMaxVideoSize(3840, 2160) // Full 4K UHD playback
+                .setMaxVideoSize(4096, 4096) // Support both landscape & portrait 4K UHD playback
                 .setAllowMultipleAdaptiveSelections(true)
+                .setAllowVideoMixedDecoderSupportAdaptiveness(true)
                 .setConstrainAudioChannelCountToDeviceCapabilities(false)
                 .setAllowAudioMixedMimeTypeAdaptiveness(true)
                 .setAllowAudioMixedSampleRateAdaptiveness(true)
@@ -227,7 +225,7 @@ class AuraPlaybackService : MediaSessionService() {
             .setConstantBitrateSeekingEnabled(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this, extractorsFactory)
-            .setDataSourceFactory(AuraDownloadUtil.getCacheDataSourceFactory(this))
+            .setDataSourceFactory(AuraDownloadUtil.getPlaybackDataSourceFactory(this))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)

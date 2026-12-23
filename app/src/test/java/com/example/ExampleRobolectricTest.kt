@@ -12,6 +12,7 @@ import android.database.MatrixCursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -177,8 +179,10 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("skip_intro_button").performClick()
             composeRule.waitForIdle()
 
-            // Verify Main Screen shows ONLY Folders and Settings icon (no search bar, no extra pills)
+            // Verify Main Screen shows ONLY Folders, Video/Audio pages switcher, and Settings icon
             composeRule.onNodeWithTag("library_settings_button").assertExists()
+            composeRule.onNodeWithTag("library_page_video").assertExists()
+            composeRule.onNodeWithTag("library_page_audio").assertExists()
             composeRule.onNodeWithTag("folders_grid").assertExists()
             composeRule.onNodeWithTag("folder_card_action_grant_storage").assertExists()
             composeRule.onNodeWithTag("library_search_input").assertDoesNotExist()
@@ -188,6 +192,37 @@ class ExampleRobolectricTest {
                 composeRule.onAllNodesWithTag("folder_card_cloud_streams")
                     .fetchSemanticsNodes().isNotEmpty()
             }
+
+            // Verify Video page only shows Video items inside Cloud Streams, and Audio page only shows Audio items
+            composeRule.onNodeWithTag("folder_card_cloud_streams").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").assertExists()
+            composeRule.onNodeWithTag("media_card_stream_audio_soundhelix_1").assertDoesNotExist()
+            composeRule.onNodeWithTag("folder_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Switch to Audio page and verify Audio items + Audio Player launch
+            composeRule.onNodeWithTag("library_page_audio").performClick()
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodesWithTag("folder_card_cloud_streams")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("folder_card_cloud_streams").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("media_card_stream_audio_soundhelix_1").assertExists()
+            composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").assertDoesNotExist()
+            composeRule.onNodeWithTag("media_card_stream_audio_soundhelix_1").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("audio_play_pause_button").assertExists()
+            composeRule.onNodeWithTag("audio_mode_back_button").performClick()
+            composeRule.waitForIdle()
+
+            // Return to Video page
+            composeRule.onNodeWithTag("folder_back_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("library_page_video").performClick()
+            composeRule.waitForIdle()
 
             // Open Settings screen via Settings Icon and verify all settings + 3D Studio + Subtitle + Time/Battery live inside it
             composeRule.onNodeWithTag("library_settings_button").performClick()
@@ -262,6 +297,25 @@ class ExampleRobolectricTest {
                     composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
                 }
             }
+
+            // Verify pinch-to-zoom shows zoom scale HUD & pill, and auto-hides after work finishes
+            composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
+                pinch(
+                    start0 = Offset(centerX - 40f, centerY),
+                    end0 = Offset(centerX - 180f, centerY),
+                    start1 = Offset(centerX + 40f, centerY),
+                    end1 = Offset(centerX + 180f, centerY),
+                    durationMillis = 200L
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("zoom_scale_hud").assertExists()
+            composeRule.mainClock.advanceTimeBy(1300L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("zoom_scale_hud").assertDoesNotExist()
+            composeRule.mainClock.advanceTimeBy(1600L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("zoom_reset_pill").assertDoesNotExist()
 
             // Verify Subtitle customization drawer controls
             ensureControlVisible("player_subtitles_button")
@@ -371,9 +425,11 @@ class ExampleRobolectricTest {
                 composeRule.activity.requestedOrientation
             )
 
-            // Verify DownloadManager initializes cleanly on Main
+            // Verify DownloadManager & scheme-routing playback DataSource initialize cleanly
             val dm = AuraDownloadUtil.getDownloadManager(app)
             assertNotNull(dm)
+            val ds = AuraDownloadUtil.getPlaybackDataSourceFactory(app).createDataSource()
+            assertNotNull(ds)
         } finally {
             serviceController.destroy()
         }
@@ -411,7 +467,7 @@ class ExampleRobolectricTest {
                     }
                     "primary:Music" -> {
                         cursor.addRow(arrayOf("primary:Music/song.mp3", "song.mp3", "audio/mpeg"))
-                        cursor.addRow(arrayOf("primary:Music/lossless.flac", "lossless.flac", "audio/flac"))
+                        cursor.addRow(arrayOf("primary:Music/lossless.flac", "lossless.flac", null))
                     }
                 }
                 return cursor
@@ -436,6 +492,7 @@ class ExampleRobolectricTest {
             assertEquals(4, items.size)
             assertEquals(2, items.count { it.artistOrChannel == "Movies" && it.mediaType == MediaType.VIDEO })
             assertEquals(2, items.count { it.artistOrChannel == "Music" && it.mediaType == MediaType.AUDIO })
+            assertTrue("Must never store wildcard MIME types", items.none { it.mimeType?.endsWith("/*") == true })
 
             val enriched = repo.enrichPendingLocalMetadata()
             assertEquals(4, enriched)

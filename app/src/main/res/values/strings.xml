@@ -31,4 +31,8 @@
     <string name="cd_audio_mode">Switch to 3D audio turntable mode</string>
     <string name="cd_cast">Audio output and cast</string>
     <string name="cd_audio_tracks">Audio tracks</string>
+    <string name="page_video">Video</string>
+    <string name="page_audio">Audio</string>
+    <string name="empty_video_page">No video folders found yet</string>
+    <string name="empty_audio_page">No audio folders found yet</string>
 </resources>

@@ -12,22 +12,27 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,9 +49,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +66,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,10 +84,12 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.SpatialCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 private data class MediaFolderBucket(
     val id: String,
@@ -86,8 +97,78 @@ private data class MediaFolderBucket(
     val entries: List<MediaEntry>,
     val icon: ImageVector,
     val accent: Color,
+    val pageType: MediaType,
     val isPermissionAction: Boolean = false
 )
+
+private fun buildBucketsForType(
+    library: List<MediaEntry>,
+    grantedFolders: Set<String>,
+    mediaType: MediaType
+): List<MediaFolderBucket> {
+    val buckets = mutableListOf<MediaFolderBucket>()
+    val filtered = library.filter { it.mediaType == mediaType }
+
+    val localEntries = filtered.filter { it.sourceType == MediaSourceType.LOCAL }
+    val groupedLocal = localEntries.groupBy { entry ->
+        entry.artistOrChannel.ifBlank { "Phone Storage" }
+    }
+    groupedLocal.keys.sorted().forEach { folderName ->
+        val itemsInFolder = groupedLocal[folderName].orEmpty()
+        buckets.add(
+            MediaFolderBucket(
+                id = "local_$folderName",
+                title = folderName,
+                entries = itemsInFolder,
+                icon = Icons.Rounded.Folder,
+                accent = if (mediaType == MediaType.VIDEO) EmeraldPrimary else SpatialCyan,
+                pageType = mediaType
+            )
+        )
+    }
+
+    if (grantedFolders.isEmpty()) {
+        buckets.add(
+            MediaFolderBucket(
+                id = "action_grant_storage",
+                title = "Device Storage",
+                entries = emptyList(),
+                icon = Icons.Rounded.CreateNewFolder,
+                accent = SpatialCyan,
+                pageType = mediaType,
+                isPermissionAction = true
+            )
+        )
+    } else {
+        buckets.add(
+            MediaFolderBucket(
+                id = "action_add_folder",
+                title = "Add Folder",
+                entries = emptyList(),
+                icon = Icons.Rounded.CreateNewFolder,
+                accent = SpatialCyan,
+                pageType = mediaType,
+                isPermissionAction = true
+            )
+        )
+    }
+
+    val cloudEntries = filtered.filter { it.sourceType == MediaSourceType.CLOUD_STREAM }
+    if (cloudEntries.isNotEmpty()) {
+        buckets.add(
+            MediaFolderBucket(
+                id = "cloud_streams",
+                title = "Cloud Streams",
+                entries = cloudEntries,
+                icon = Icons.Rounded.CloudQueue,
+                accent = AtmosGold,
+                pageType = mediaType
+            )
+        )
+    }
+
+    return buckets
+}
 
 @UnstableApi
 @Composable
@@ -103,70 +184,30 @@ fun LibraryScreen(
     val grantedFolders by viewModel.grantedFoldersFlow.collectAsStateWithLifecycle()
     val isScanningStorage by viewModel.isScanningStorageFlow.collectAsStateWithLifecycle()
 
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
     var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastPage by rememberSaveable { mutableStateOf(pagerState.currentPage) }
 
-    val folderBuckets = remember(library, grantedFolders) {
-        val buckets = mutableListOf<MediaFolderBucket>()
-
-        val localEntries = library.filter { it.sourceType == MediaSourceType.LOCAL }
-        val groupedLocal = localEntries.groupBy { entry ->
-            entry.artistOrChannel.ifBlank { "Phone Storage" }
-        }
-        groupedLocal.keys.sorted().forEach { folderName ->
-            val itemsInFolder = groupedLocal[folderName].orEmpty()
-            buckets.add(
-                MediaFolderBucket(
-                    id = "local_$folderName",
-                    title = folderName,
-                    entries = itemsInFolder,
-                    icon = Icons.Rounded.Folder,
-                    accent = EmeraldPrimary
-                )
-            )
-        }
-
-        if (grantedFolders.isEmpty()) {
-            buckets.add(
-                MediaFolderBucket(
-                    id = "action_grant_storage",
-                    title = "Device Storage",
-                    entries = emptyList(),
-                    icon = Icons.Rounded.CreateNewFolder,
-                    accent = SpatialCyan,
-                    isPermissionAction = true
-                )
-            )
-        } else {
-            buckets.add(
-                MediaFolderBucket(
-                    id = "action_add_folder",
-                    title = "Add Folder",
-                    entries = emptyList(),
-                    icon = Icons.Rounded.CreateNewFolder,
-                    accent = SpatialCyan,
-                    isPermissionAction = true
-                )
-            )
-        }
-
-        val cloudEntries = library.filter { it.sourceType == MediaSourceType.CLOUD_STREAM }
-        if (cloudEntries.isNotEmpty()) {
-            buckets.add(
-                MediaFolderBucket(
-                    id = "cloud_streams",
-                    title = "Cloud Streams",
-                    entries = cloudEntries,
-                    icon = Icons.Rounded.CloudQueue,
-                    accent = AtmosGold
-                )
-            )
-        }
-
-        buckets
+    val videoBuckets = remember(library, grantedFolders) {
+        buildBucketsForType(library, grantedFolders, MediaType.VIDEO)
+    }
+    val audioBuckets = remember(library, grantedFolders) {
+        buildBucketsForType(library, grantedFolders, MediaType.AUDIO)
     }
 
-    val activeFolder = remember(folderBuckets, selectedFolderId) {
-        selectedFolderId?.let { id -> folderBuckets.firstOrNull { it.id == id } }
+    val currentPageType = if (pagerState.currentPage == 0) MediaType.VIDEO else MediaType.AUDIO
+    val currentBuckets = if (currentPageType == MediaType.VIDEO) videoBuckets else audioBuckets
+
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != lastPage) {
+            lastPage = pagerState.currentPage
+            selectedFolderId = null
+        }
+    }
+
+    val activeFolder = remember(currentBuckets, selectedFolderId) {
+        selectedFolderId?.let { id -> currentBuckets.firstOrNull { it.id == id } }
     }
 
     BackHandler(enabled = selectedFolderId != null) {
@@ -269,30 +310,59 @@ fun LibraryScreen(
             }
 
             if (activeFolder == null) {
-                // ROOT SCREEN: ONLY FOLDERS
-                BoxWithConstraints(modifier = Modifier.weight(1f)) {
-                    val columns = if (maxWidth >= 680.dp) 2 else 1
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("folders_grid")
-                    ) {
-                        items(folderBuckets, key = { it.id }) { folder ->
-                            FolderCard(
-                                folder = folder,
-                                isScanning = folder.isPermissionAction && isScanningStorage,
-                                onClick = {
-                                    if (folder.isPermissionAction) {
-                                        onGrantStorageFolder()
+                // Separate Video & Audio Page Switcher
+                VideoAudioPageSwitcher(
+                    selectedPage = pagerState.currentPage,
+                    videoCount = library.count { it.mediaType == MediaType.VIDEO },
+                    audioCount = library.count { it.mediaType == MediaType.AUDIO },
+                    onSelectPage = { page ->
+                        selectedFolderId = null
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(page)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f)
+                ) { pageIndex ->
+                    val pageBuckets = if (pageIndex == 0) videoBuckets else audioBuckets
+                    val isActivePage = pageIndex == pagerState.currentPage
+                    val gridTag = if (isActivePage) "folders_grid" else "folders_grid_bg_$pageIndex"
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columns = if (maxWidth >= 680.dp) 2 else 1
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag(gridTag)
+                        ) {
+                            items(pageBuckets, key = { "${pageIndex}_${it.id}" }) { folder ->
+                                FolderCard(
+                                    folder = folder,
+                                    isScanning = folder.isPermissionAction && isScanningStorage,
+                                    testTag = if (isActivePage) {
+                                        "folder_card_${folder.id}"
                                     } else {
-                                        selectedFolderId = folder.id
+                                        "folder_card_bg_${pageIndex}_${folder.id}"
+                                    },
+                                    onClick = {
+                                        if (folder.isPermissionAction) {
+                                            onGrantStorageFolder()
+                                        } else {
+                                            selectedFolderId = folder.id
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -305,13 +375,17 @@ fun LibraryScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = stringResource(R.string.empty_library_title),
+                        text = if (currentPageType == MediaType.VIDEO) {
+                            stringResource(R.string.empty_video_page)
+                        } else {
+                            stringResource(R.string.empty_audio_page)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = TextSecondary
                     )
                 }
             } else {
-                // INSIDE SELECTED FOLDER: VIDEO & AUDIO ITEMS
+                // INSIDE SELECTED FOLDER: VIDEO-ONLY OR AUDIO-ONLY ITEMS DEPENDING ON ACTIVE PAGE
                 BoxWithConstraints(modifier = Modifier.weight(1f)) {
                     val columns = if (maxWidth >= 680.dp) 2 else 1
                     LazyVerticalGrid(
@@ -326,7 +400,10 @@ fun LibraryScreen(
                                 entry = entry,
                                 isPlayingThis = uiState.currentMedia?.id == entry.id,
                                 onPlay = {
-                                    viewModel.playMedia(entry)
+                                    viewModel.playMedia(
+                                        entry = entry,
+                                        forceAudioMode = entry.mediaType == MediaType.AUDIO
+                                    )
                                     onOpenPlayer()
                                 },
                                 onDelete = { viewModel.removeMediaFromLibrary(entry) }
@@ -340,21 +417,110 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun VideoAudioPageSwitcher(
+    selectedPage: Int,
+    videoCount: Int,
+    audioCount: Int,
+    onSelectPage: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianElevated,
+        border = BorderStroke(1.dp, GlassBorder),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            PageTabPill(
+                label = "${stringResource(R.string.page_video)} ($videoCount)",
+                icon = Icons.Rounded.Videocam,
+                selected = selectedPage == 0,
+                accent = EmeraldPrimary,
+                onClick = { onSelectPage(0) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_page_video")
+            )
+            PageTabPill(
+                label = "${stringResource(R.string.page_audio)} ($audioCount)",
+                icon = Icons.Rounded.Audiotrack,
+                selected = selectedPage == 1,
+                accent = SpatialCyan,
+                onClick = { onSelectPage(1) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_page_audio")
+            )
+        }
+    }
+}
+
+@Composable
+private fun PageTabPill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.7f)) else null,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accent else TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) TextPrimary else TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun FolderCard(
     folder: MediaFolderBucket,
     isScanning: Boolean,
+    testTag: String,
     onClick: () -> Unit
 ) {
-    val videoCount = remember(folder.entries) { folder.entries.count { it.mediaType == MediaType.VIDEO } }
-    val audioCount = remember(folder.entries) { folder.entries.count { it.mediaType == MediaType.AUDIO } }
+    val count = folder.entries.size
     val subtitle = when {
-        folder.id == "action_grant_storage" -> "Grant permission to show all video & audio folders"
+        folder.id == "action_grant_storage" -> if (folder.pageType == MediaType.VIDEO) {
+            "Grant permission to show all device video folders"
+        } else {
+            "Grant permission to show all device audio folders"
+        }
         folder.id == "action_add_folder" -> "Add another storage folder"
-        else -> buildList {
-            if (videoCount > 0) add("$videoCount videos")
-            if (audioCount > 0) add("$audioCount audio")
-            if (isEmpty()) add("0 files")
-        }.joinToString(" • ")
+        folder.pageType == MediaType.VIDEO -> if (count == 1) "1 video" else "$count videos"
+        else -> if (count == 1) "1 audio" else "$count audio tracks"
     }
 
     Surface(
@@ -365,7 +531,7 @@ private fun FolderCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .testTag("folder_card_${folder.id}")
+            .testTag(testTag)
     ) {
         Row(
             modifier = Modifier

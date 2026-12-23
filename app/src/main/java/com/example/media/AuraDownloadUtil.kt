@@ -84,9 +84,14 @@ object AuraDownloadUtil {
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(true)
+                .followSslRedirects(true)
                 .build()
+            val userAgent = androidx.media3.common.util.Util.getUserAgent(
+                context.applicationContext,
+                "AAPlayer"
+            )
             val httpFactory = OkHttpDataSource.Factory(client)
-                .setUserAgent("Aura3DPlayer/1.0 (Android)")
+                .setUserAgent(userAgent)
             upstreamFactory = DefaultDataSource.Factory(context.applicationContext, httpFactory)
         }
         return upstreamFactory!!
@@ -102,6 +107,57 @@ object AuraDownloadUtil {
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         }
         return cacheDataSourceFactory!!
+    }
+
+    /**
+     * Routes remote HTTP(S) streams through [CacheDataSource] (to serve offline cached
+     * downloads transparently) while routing local `content://`, `file://`, and
+     * `android.resource://` URIs directly to [DefaultDataSource] with zero cache overhead.
+     */
+    fun getPlaybackDataSourceFactory(context: Context): DataSource.Factory {
+        val localFactory = getUpstreamDataSourceFactory(context)
+        val cachedHttpFactory = getCacheDataSourceFactory(context)
+        return DataSource.Factory {
+            SchemeRoutingDataSource(
+                localDataSource = localFactory.createDataSource(),
+                remoteDataSource = cachedHttpFactory.createDataSource()
+            )
+        }
+    }
+
+    private class SchemeRoutingDataSource(
+        private val localDataSource: DataSource,
+        private val remoteDataSource: DataSource
+    ) : DataSource {
+        private var activeDataSource: DataSource? = null
+
+        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+            localDataSource.addTransferListener(transferListener)
+            remoteDataSource.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+            val scheme = dataSpec.uri.scheme?.lowercase()
+            val chosen = if (scheme == "http" || scheme == "https") remoteDataSource else localDataSource
+            activeDataSource = chosen
+            return chosen.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            return activeDataSource?.read(buffer, offset, length)
+                ?: androidx.media3.common.C.RESULT_END_OF_INPUT
+        }
+
+        override fun getUri(): Uri? = activeDataSource?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            activeDataSource?.responseHeaders ?: emptyMap()
+
+        override fun close() {
+            val active = activeDataSource
+            activeDataSource = null
+            active?.close()
+        }
     }
 
     @Synchronized

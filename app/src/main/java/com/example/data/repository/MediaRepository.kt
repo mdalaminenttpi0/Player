@@ -163,6 +163,7 @@ class MediaRepository(
 
                         val mediaType = if (isVideo) MediaType.VIDEO else MediaType.AUDIO
                         val stableId = "dev_${docUriStr.hashCode().toUInt()}"
+                        val concreteMime = mime?.takeIf { it.isNotBlank() && !it.endsWith("/*") }
                         val entity = MediaEntity.fromDomain(
                             MediaEntry(
                                 id = stableId,
@@ -170,7 +171,7 @@ class MediaRepository(
                                 uri = docUriStr,
                                 mediaType = mediaType,
                                 sourceType = MediaSourceType.LOCAL,
-                                mimeType = mime ?: if (isVideo) "video/*" else "audio/*",
+                                mimeType = concreteMime,
                                 durationMs = 0L,
                                 resolutionLabel = if (isVideo) "Video" else "Audio",
                                 audioCodecLabel = if (isVideo) "Device Spatial Multi-Track" else "Device Lossless Audio",
@@ -300,7 +301,7 @@ class MediaRepository(
                 uri = uri.toString(),
                 mediaType = mediaType,
                 sourceType = MediaSourceType.LOCAL,
-                mimeType = mime,
+                mimeType = mime?.takeIf { it.isNotBlank() && !it.endsWith("/*") },
                 durationMs = durationMs,
                 resolutionLabel = resLabel,
                 audioCodecLabel = if (hasVideo) "Spatial Multi-Track" else "Lossless / Stereo",

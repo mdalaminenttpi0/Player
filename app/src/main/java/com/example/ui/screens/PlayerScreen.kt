@@ -268,11 +268,59 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide HUD controls during video playback
-    LaunchedEffect(uiState.isControlsVisible, uiState.isPlaying, uiState.activeDrawer, uiState.isAudioOnlyMode) {
-        if (uiState.isControlsVisible && uiState.isPlaying && uiState.activeDrawer == PlayerDrawerRoute.NONE && !uiState.isAudioOnlyMode) {
-            delay(4500L)
+    var activeHud by remember { mutableStateOf(GestureHudType.NONE) }
+    var isZoomGestureActive by remember { mutableStateOf(false) }
+    var hudInteractionTick by remember { mutableIntStateOf(0) }
+    var controlsInteractionTick by remember { mutableIntStateOf(0) }
+    var showZoomResetPill by remember(uiState.currentMedia?.id) { mutableStateOf(false) }
+    var seekPreviewMs by remember { mutableLongStateOf(0L) }
+    var hudText by remember { mutableStateOf("") }
+    var pinchScale by remember(uiState.currentMedia?.id) {
+        mutableFloatStateOf(1f)
+    }
+    var panOffset by remember(uiState.currentMedia?.id) {
+        mutableStateOf(Offset.Zero)
+    }
+
+    // Bump controls idle timer whenever user finishes with any tool drawer
+    var prevDrawer by remember { mutableStateOf(uiState.activeDrawer) }
+    LaunchedEffect(uiState.activeDrawer) {
+        if (prevDrawer != PlayerDrawerRoute.NONE && uiState.activeDrawer == PlayerDrawerRoute.NONE) {
+            controlsInteractionTick++
+        }
+        prevDrawer = uiState.activeDrawer
+    }
+
+    // Auto-hide HUD controls & all tools after inactivity
+    LaunchedEffect(
+        uiState.isControlsVisible,
+        uiState.isPlaying,
+        uiState.activeDrawer,
+        uiState.isAudioOnlyMode,
+        controlsInteractionTick,
+        isZoomGestureActive
+    ) {
+        if (uiState.isControlsVisible &&
+            uiState.activeDrawer == PlayerDrawerRoute.NONE &&
+            !uiState.isAudioOnlyMode &&
+            !isZoomGestureActive &&
+            (uiState.isPlaying || uiState.isControlsLocked)
+        ) {
+            delay(3000L)
             viewModel.setControlsVisible(false)
+        }
+    }
+
+    // Auto-hide zoom reset pill after zoom inactivity even when paused
+    LaunchedEffect(pinchScale, isZoomGestureActive, hudInteractionTick) {
+        if (abs(pinchScale - 1f) > 0.02f) {
+            showZoomResetPill = true
+            if (!isZoomGestureActive) {
+                delay(2500L)
+                showZoomResetPill = false
+            }
+        } else {
+            showZoomResetPill = false
         }
     }
 
@@ -293,16 +341,6 @@ fun PlayerScreen(
                 onNavigateBack()
             }
         }
-    }
-
-    var activeHud by remember { mutableStateOf(GestureHudType.NONE) }
-    var seekPreviewMs by remember { mutableLongStateOf(0L) }
-    var hudText by remember { mutableStateOf("") }
-    var pinchScale by remember(uiState.currentMedia?.id) {
-        mutableFloatStateOf(1f)
-    }
-    var panOffset by remember(uiState.currentMedia?.id) {
-        mutableStateOf(Offset.Zero)
     }
 
     var manualOrientationHold by remember { mutableStateOf(false) }
@@ -366,12 +404,18 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(activeHud) {
-        if (activeHud == GestureHudType.DOUBLE_TAP_BACK ||
-            activeHud == GestureHudType.DOUBLE_TAP_FORWARD ||
-            activeHud == GestureHudType.ZOOM
+    // Auto-hide gesture & zoom scale HUD after interaction finishes
+    LaunchedEffect(activeHud, hudInteractionTick, isZoomGestureActive) {
+        if (!isZoomGestureActive && (
+                activeHud == GestureHudType.DOUBLE_TAP_BACK ||
+                    activeHud == GestureHudType.DOUBLE_TAP_FORWARD ||
+                    activeHud == GestureHudType.ZOOM ||
+                    activeHud == GestureHudType.BRIGHTNESS ||
+                    activeHud == GestureHudType.VOLUME
+                )
         ) {
-            delay(850L)
+            val delayMs = if (activeHud == GestureHudType.ZOOM) 1100L else 750L
+            delay(delayMs)
             activeHud = GestureHudType.NONE
         }
     }
@@ -426,20 +470,28 @@ fun PlayerScreen(
                 onPinchTransform = { newScale, newPan ->
                     pinchScale = newScale
                     panOffset = newPan
+                    isZoomGestureActive = true
                     activeHud = GestureHudType.ZOOM
                     hudText = "${(newScale * 100f).roundToInt()}%"
+                    hudInteractionTick++
+                    controlsInteractionTick++
                 },
                 onPinchEnd = {
-                    if (activeHud == GestureHudType.ZOOM) {
-                        // Auto-clear handled by LaunchedEffect(activeHud)
-                    }
+                    isZoomGestureActive = false
+                    hudInteractionTick++
+                    controlsInteractionTick++
                 },
-                onSingleTap = { viewModel.handleVideoSurfaceTap() },
+                onSingleTap = {
+                    controlsInteractionTick++
+                    viewModel.handleVideoSurfaceTap()
+                },
                 onDoubleTapLeft = {
                     if (!uiState.isControlsLocked) {
                         viewModel.seekBy(-10_000L)
                         activeHud = GestureHudType.DOUBLE_TAP_BACK
                         hudText = "-10s"
+                        hudInteractionTick++
+                        controlsInteractionTick++
                     }
                 },
                 onDoubleTapRight = {
@@ -447,10 +499,15 @@ fun PlayerScreen(
                         viewModel.seekBy(10_000L)
                         activeHud = GestureHudType.DOUBLE_TAP_FORWARD
                         hudText = "+10s"
+                        hudInteractionTick++
+                        controlsInteractionTick++
                     }
                 },
                 onDoubleTapCenter = {
-                    if (!uiState.isControlsLocked) viewModel.togglePlayPause()
+                    if (!uiState.isControlsLocked) {
+                        controlsInteractionTick++
+                        viewModel.togglePlayPause()
+                    }
                 },
                 onLongPressStart = {
                     if (!uiState.isControlsLocked && preferences.longPressSpeedUp) {
@@ -467,6 +524,7 @@ fun PlayerScreen(
                         viewModel.setBrightnessPercent(next)
                         activeHud = GestureHudType.BRIGHTNESS
                         hudText = "$next%"
+                        hudInteractionTick++
                     }
                 },
                 onVolumeDrag = { deltaPct ->
@@ -475,6 +533,7 @@ fun PlayerScreen(
                         viewModel.setVolumeBoostPercent(next)
                         activeHud = GestureHudType.VOLUME
                         hudText = "$next%"
+                        hudInteractionTick++
                     }
                 },
                 onHorizontalSeekStart = {
@@ -494,8 +553,12 @@ fun PlayerScreen(
                         viewModel.seekTo(seekPreviewMs)
                     }
                     activeHud = GestureHudType.NONE
+                    controlsInteractionTick++
                 },
-                onVerticalDragEnd = { activeHud = GestureHudType.NONE }
+                onVerticalDragEnd = {
+                    hudInteractionTick++
+                    controlsInteractionTick++
+                }
             )
 
             // HUD CONTROLS OVERLAY
@@ -503,24 +566,48 @@ fun PlayerScreen(
                 uiState = uiState,
                 preferences = preferences,
                 pinchScale = pinchScale,
+                showZoomResetPill = showZoomResetPill,
                 onResetZoom = {
                     pinchScale = 1f
                     panOffset = Offset.Zero
+                    isZoomGestureActive = false
+                    showZoomResetPill = false
                     activeHud = GestureHudType.ZOOM
                     hudText = "100%"
+                    hudInteractionTick++
+                    controlsInteractionTick++
                 },
                 onBack = {
                     manualOrientationHold = false
                     activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     onNavigateBack()
                 },
-                onCast = onOpenAudioOutputPicker,
-                onOpenVisualEnhancer = { viewModel.openDrawer(PlayerDrawerRoute.VISUAL_ENHANCER) },
-                onOpenAudioTrack = { viewModel.openDrawer(PlayerDrawerRoute.AUDIO_TRACK) },
-                onOpenSubtitles = { viewModel.openDrawer(PlayerDrawerRoute.SUBTITLE) },
-                onOpenQueue = { viewModel.openDrawer(PlayerDrawerRoute.QUEUE) },
-                onOpenMore = { viewModel.openDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
+                onCast = {
+                    controlsInteractionTick++
+                    onOpenAudioOutputPicker()
+                },
+                onOpenVisualEnhancer = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.VISUAL_ENHANCER)
+                },
+                onOpenAudioTrack = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.AUDIO_TRACK)
+                },
+                onOpenSubtitles = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.SUBTITLE)
+                },
+                onOpenQueue = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.QUEUE)
+                },
+                onOpenMore = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.MORE_OPTIONS)
+                },
                 onToggleRotation = {
+                    controlsInteractionTick++
                     activity?.let { act ->
                         val nextLandscape = !isLandscape
                         targetManualLandscape = nextLandscape
@@ -533,12 +620,28 @@ fun PlayerScreen(
                         viewModel.showToast(if (nextLandscape) "Landscape" else "Portrait")
                     }
                 },
-                onToggleMute = { viewModel.toggleMute() },
-                onSwitchToAudioMode = { viewModel.setAudioOnlyMode(true) },
-                onOpenSpeed = { viewModel.openDrawer(PlayerDrawerRoute.SPEED) },
-                onOpenTools = { viewModel.openDrawer(PlayerDrawerRoute.TOOLS_BRIGHTNESS_VOLUME) },
-                onOpenEq = { viewModel.openDrawer(PlayerDrawerRoute.EQUALIZER_3D) },
+                onToggleMute = {
+                    controlsInteractionTick++
+                    viewModel.toggleMute()
+                },
+                onSwitchToAudioMode = {
+                    controlsInteractionTick++
+                    viewModel.setAudioOnlyMode(true)
+                },
+                onOpenSpeed = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.SPEED)
+                },
+                onOpenTools = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.TOOLS_BRIGHTNESS_VOLUME)
+                },
+                onOpenEq = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.EQUALIZER_3D)
+                },
                 onCaptureFrame = {
+                    controlsInteractionTick++
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
                         val bmp = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                         try {
@@ -561,17 +664,39 @@ fun PlayerScreen(
                         viewModel.showToast("Frame capture requires Android 8+")
                     }
                 },
-                onSeekTo = { viewModel.seekTo(it) },
-                onToggleLock = { viewModel.setControlsLocked(!uiState.isControlsLocked) },
-                onSeekBy = { viewModel.seekBy(it) },
-                onPrevious = { viewModel.previousTrack() },
-                onTogglePlayPause = { viewModel.togglePlayPause() },
-                onNext = { viewModel.nextTrack() },
+                onSeekTo = {
+                    controlsInteractionTick++
+                    viewModel.seekTo(it)
+                },
+                onToggleLock = {
+                    controlsInteractionTick++
+                    viewModel.setControlsLocked(!uiState.isControlsLocked)
+                },
+                onSeekBy = {
+                    controlsInteractionTick++
+                    viewModel.seekBy(it)
+                },
+                onPrevious = {
+                    controlsInteractionTick++
+                    viewModel.previousTrack()
+                },
+                onTogglePlayPause = {
+                    controlsInteractionTick++
+                    viewModel.togglePlayPause()
+                },
+                onNext = {
+                    controlsInteractionTick++
+                    viewModel.nextTrack()
+                },
                 onAspectRatioClick = {
+                    controlsInteractionTick++
                     if (preferences.tapRatioDirectSwitch) viewModel.cycleAspectRatio()
                     else viewModel.openDrawer(PlayerDrawerRoute.RATIO)
                 },
-                onAspectRatioLongClick = { viewModel.openDrawer(PlayerDrawerRoute.RATIO) }
+                onAspectRatioLongClick = {
+                    controlsInteractionTick++
+                    viewModel.openDrawer(PlayerDrawerRoute.RATIO)
+                }
             )
 
             // CUSTOMIZABLE LIVE SUBTITLES OVERLAY
@@ -1059,6 +1184,7 @@ private fun VideoControlsOverlay(
     uiState: PlayerUiState,
     preferences: PlayerPreferences,
     pinchScale: Float,
+    showZoomResetPill: Boolean,
     onResetZoom: () -> Unit,
     onBack: () -> Unit,
     onCast: () -> Unit,
@@ -1086,7 +1212,8 @@ private fun VideoControlsOverlay(
     AnimatedVisibility(
         visible = uiState.isControlsVisible,
         enter = fadeIn(),
-        exit = fadeOut()
+        exit = fadeOut(),
+        modifier = Modifier.testTag("video_controls_overlay")
     ) {
         if (uiState.isControlsLocked) {
             Box(
@@ -1258,7 +1385,11 @@ private fun VideoControlsOverlay(
                             onClick = onOpenTools,
                             modifier = Modifier.testTag("player_tools_pill")
                         )
-                        if (abs(pinchScale - 1f) > 0.02f) {
+                        AnimatedVisibility(
+                            visible = showZoomResetPill && abs(pinchScale - 1f) > 0.02f,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
                             QuickCircleTextPill(
                                 text = "${(pinchScale * 100f).roundToInt()}%",
                                 onClick = onResetZoom,
@@ -1615,6 +1746,7 @@ private fun AudioTurntableVisualizerView(
                     .size(58.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onTogglePlayPause)
+                    .testTag("audio_play_pause_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -1681,19 +1813,32 @@ private fun CenterGestureHudLayer(
             }
         }
 
+        var lastVisibleHud by remember { mutableStateOf(GestureHudType.ZOOM) }
+        var lastVisibleHudText by remember { mutableStateOf("") }
         if (activeHud != GestureHudType.NONE) {
+            lastVisibleHud = activeHud
+            lastVisibleHudText = hudText
+        }
+
+        AnimatedVisibility(
+            visible = activeHud != GestureHudType.NONE,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            val pillTag = if (lastVisibleHud == GestureHudType.ZOOM) "zoom_scale_hud" else "gesture_hud_pill"
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xCC0B1016))
                     .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                    .testTag(pillTag)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val icon = when (activeHud) {
+                    val icon = when (lastVisibleHud) {
                         GestureHudType.BRIGHTNESS -> Icons.Rounded.BrightnessHigh
                         GestureHudType.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
                         GestureHudType.ZOOM -> Icons.Rounded.ZoomIn
@@ -1703,7 +1848,7 @@ private fun CenterGestureHudLayer(
                     }
                     Icon(icon, contentDescription = null, tint = EmeraldBright)
                     Text(
-                        text = hudText,
+                        text = lastVisibleHudText,
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary
                     )
