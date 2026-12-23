@@ -617,6 +617,34 @@ class ExampleRobolectricTest {
 
             val enriched = repo.enrichPendingLocalMetadata()
             assertEquals(4, enriched)
+
+            // Also verify ensureSeeded() migrates legacy 403 gtv-videos-bucket sample URLs while preserving favorites
+            assertTrue(
+                "SampleCloudCatalog must not contain deprecated 403 gtv-videos-bucket URLs",
+                com.example.data.model.SampleCloudCatalog.defaultStreams.none {
+                    it.uri.contains("gtv-videos-bucket/sample", ignoreCase = true)
+                }
+            )
+            db.mediaDao().upsertMedia(
+                com.example.data.local.MediaEntity(
+                    id = "stream_tears_of_steel_4k",
+                    title = "Old Tears of Steel",
+                    uri = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
+                    mediaType = MediaType.VIDEO.name,
+                    sourceType = MediaSourceType.CLOUD_STREAM.name,
+                    mimeType = "video/mp4",
+                    isFavorite = true,
+                    queueOrder = 0
+                )
+            )
+            repo.ensureSeeded()
+            val migratedEntry = db.mediaDao().findById("stream_tears_of_steel_4k")
+            assertNotNull(migratedEntry)
+            assertFalse(
+                "Stale 403 sample URL must be migrated in existing DB",
+                migratedEntry!!.uri.contains("gtv-videos-bucket/sample", ignoreCase = true)
+            )
+            assertTrue("Favorite flag must be preserved during sample stream migration", migratedEntry.isFavorite)
         } finally {
             db.close()
         }

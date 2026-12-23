@@ -24,6 +24,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import com.example.Aura3DApplication
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
@@ -124,7 +125,8 @@ data class PlayerUiState(
     val abRepeatEndMs: Long? = null,
     val sleepTimerRemainingSec: Int? = null,
     val isLongPressBoosting: Boolean = false,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val playbackErrorMessage: String? = null
 )
 
 @UnstableApi
@@ -257,13 +259,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         refreshTracksAndMetadata(player)
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
+                _uiState.value = _uiState.value.copy(
+                    isPlaying = isPlaying,
+                    playbackErrorMessage = if (isPlaying) null else _uiState.value.playbackErrorMessage
+                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 _uiState.value = _uiState.value.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = player.duration.coerceAtLeast(0L)
+                    durationMs = player.duration.coerceAtLeast(0L),
+                    playbackErrorMessage = if (playbackState == Player.STATE_READY) null else _uiState.value.playbackErrorMessage
                 )
                 if (playbackState == Player.STATE_READY) {
                     refreshTracksAndMetadata(player)
@@ -335,7 +341,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         return
                     }
                 }
-                showToast(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
+                var cause: Throwable? = error.cause
+                var httpCode: Int? = null
+                while (cause != null) {
+                    if (cause is HttpDataSource.InvalidResponseCodeException) {
+                        httpCode = cause.responseCode
+                        break
+                    }
+                    cause = cause.cause
+                }
+                val message = when {
+                    httpCode != null -> "Stream rejected request (HTTP $httpCode). Try Retry or Next track."
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                        "Network unavailable or timed out. Check connection and Retry."
+                    else -> error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+                }
+                _uiState.value = _uiState.value.copy(playbackErrorMessage = message)
+                showToast(message)
             }
         }
         attachedListener = listener
@@ -555,8 +578,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         activePlayer.prepare()
         activePlayer.play()
         _uiState.value = _uiState.value.copy(
-            isBuffering = activePlayer.playbackState == Player.STATE_BUFFERING
+            isBuffering = activePlayer.playbackState == Player.STATE_BUFFERING,
+            playbackErrorMessage = null
         )
+    }
+
+    fun retryPlayback() {
+        val player = _playerFlow.value
+        val current = _uiState.value.currentMedia
+        _uiState.value = _uiState.value.copy(playbackErrorMessage = null, isBuffering = true)
+        if (player == null || player.mediaItemCount == 0) {
+            if (current != null) {
+                playMedia(current, forceAudioMode = _uiState.value.isAudioOnlyMode, preserveUiControls = true)
+            }
+            return
+        }
+        ensurePlaybackServiceStarted()
+        player.playWhenReady = true
+        player.prepare()
+        player.play()
     }
 
     private fun buildMediaItem(entry: MediaEntry): MediaItem {
@@ -616,6 +656,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             playMedia(current, forceAudioMode = _uiState.value.isAudioOnlyMode, preserveUiControls = true)
             return
         }
+        _uiState.value = _uiState.value.copy(playbackErrorMessage = null)
         when {
             player.isPlaying -> player.pause()
             player.playbackState == Player.STATE_ENDED -> {

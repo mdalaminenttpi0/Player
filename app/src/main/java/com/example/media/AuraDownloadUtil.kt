@@ -2,6 +2,7 @@ package com.example.media
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -86,12 +87,10 @@ object AuraDownloadUtil {
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
-            val userAgent = androidx.media3.common.util.Util.getUserAgent(
-                context.applicationContext,
-                "AAPlayer"
-            )
             val httpFactory = OkHttpDataSource.Factory(client)
-                .setUserAgent(userAgent)
+                .setUserAgent(
+                    "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
             upstreamFactory = DefaultDataSource.Factory(context.applicationContext, httpFactory)
         }
         return upstreamFactory!!

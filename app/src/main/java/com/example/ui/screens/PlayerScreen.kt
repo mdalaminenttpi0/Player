@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -81,6 +83,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenRotation
@@ -743,6 +746,9 @@ fun PlayerScreen(
             isLongPressBoosting = uiState.isLongPressBoosting,
             boostSpeed = uiState.playbackSpeed,
             statusMessage = uiState.statusMessage,
+            playbackErrorMessage = uiState.playbackErrorMessage,
+            onRetryPlayback = { viewModel.retryPlayback() },
+            onNextTrack = { viewModel.nextTrack() },
             modifier = Modifier.align(Alignment.Center)
         )
 
@@ -1802,6 +1808,9 @@ private fun CenterGestureHudLayer(
     isLongPressBoosting: Boolean,
     boostSpeed: Float,
     statusMessage: String?,
+    playbackErrorMessage: String?,
+    onRetryPlayback: () -> Unit,
+    onNextTrack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1882,7 +1891,73 @@ private fun CenterGestureHudLayer(
             )
         }
 
-        if (statusMessage != null) {
+        if (playbackErrorMessage != null) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xEE111820),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 360.dp)
+                    .testTag("playback_error_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Text(
+                        text = playbackErrorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onRetryPlayback,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldPrimary,
+                                contentColor = Color(0xFF04140E)
+                            ),
+                            modifier = Modifier.testTag("playback_retry_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry")
+                        }
+                        OutlinedButton(
+                            onClick = onNextTrack,
+                            border = BorderStroke(1.dp, GlassBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            modifier = Modifier.testTag("playback_error_next_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Next")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (statusMessage != null && playbackErrorMessage == null) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))

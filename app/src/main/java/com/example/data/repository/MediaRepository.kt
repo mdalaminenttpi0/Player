@@ -74,6 +74,26 @@ class MediaRepository(
         withContext(Dispatchers.IO) {
             if (mediaDao.getMediaCount() == 0) {
                 mediaDao.upsertAll(SampleCloudCatalog.defaultStreams.map { MediaEntity.fromDomain(it) })
+            } else {
+                val migrated = SampleCloudCatalog.defaultStreams.mapNotNull { sample ->
+                    val existing = mediaDao.findById(sample.id)
+                    if (existing != null && existing.uri != sample.uri &&
+                        existing.uri.contains("gtv-videos-bucket/sample", ignoreCase = true)
+                    ) {
+                        MediaEntity.fromDomain(sample).copy(
+                            isFavorite = existing.isFavorite,
+                            lastPositionMs = 0L,
+                            queueOrder = existing.queueOrder,
+                            subtitleUri = existing.subtitleUri,
+                            addedAt = existing.addedAt
+                        )
+                    } else {
+                        null
+                    }
+                }
+                if (migrated.isNotEmpty()) {
+                    mediaDao.upsertAll(migrated)
+                }
             }
             runCatching { AuraDownloadUtil.getDownloadCache(context) }
         }
