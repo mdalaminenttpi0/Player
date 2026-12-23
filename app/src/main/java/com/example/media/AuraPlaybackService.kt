@@ -143,18 +143,24 @@ class AuraPlaybackService : MediaSessionService() {
             }
         }
 
-        mediaSession = buildMediaSessionSafely(
+        val session = buildMediaSessionSafely(
             initialPlayer = initialPlayer,
             pendingIntent = pendingIntent,
             sessionCallback = sessionCallback,
             mediaButtonPreferences = listOf(seekBackButton, seekForwardButton)
         )
+        mediaSession = session
+        addSession(session)
+        if (initialPlayer.mediaItemCount > 0) {
+            triggerNotificationUpdate()
+        }
 
         serviceScope.launch {
             app.playerEngine.exoPlayerFlow.collectLatest { activePlayer ->
-                val session = mediaSession
-                if (activePlayer != null && session != null && session.player !== activePlayer) {
-                    session.player = activePlayer
+                val currentSession = mediaSession
+                if (activePlayer != null && currentSession != null && currentSession.player !== activePlayer) {
+                    currentSession.player = activePlayer
+                    triggerNotificationUpdate()
                 }
             }
         }

@@ -619,14 +619,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         when {
             player.isPlaying -> player.pause()
             player.playbackState == Player.STATE_ENDED -> {
+                ensurePlaybackServiceStarted()
                 player.seekTo(0L)
                 player.play()
             }
             player.playbackState == Player.STATE_IDLE -> {
+                ensurePlaybackServiceStarted()
                 player.prepare()
                 player.play()
             }
-            else -> player.play()
+            else -> {
+                ensurePlaybackServiceStarted()
+                player.play()
+            }
         }
     }
 

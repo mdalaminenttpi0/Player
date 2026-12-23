@@ -176,6 +176,7 @@ class ExampleRobolectricTest {
                 )
             )
             assertNotNull("MediaSession should be active", session)
+            assertTrue("MediaSession must be registered with MediaSessionService for background notifications", service.sessions.contains(session))
         } finally {
             controller.destroy()
         }
