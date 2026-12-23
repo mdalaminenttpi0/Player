@@ -142,13 +142,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val enhancerConfigFlow: StateFlow<VisualEnhancerConfig> = app.visualEnhancerController.configFlow
 
     val libraryFlow: StateFlow<List<MediaEntry>> = mediaRepository.mediaLibraryFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val eqPresetsFlow: StateFlow<List<EqPreset>> = mediaRepository.allEqPresetsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val preferencesFlow: StateFlow<PlayerPreferences> = preferencesRepository.preferencesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerPreferences())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerPreferences())
 
     val grantedFoldersFlow: StateFlow<Set<String>> = preferencesRepository.storageFolderUrisFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())

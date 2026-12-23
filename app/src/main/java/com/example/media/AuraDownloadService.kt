@@ -53,7 +53,7 @@ class AuraDownloadService : DownloadService(
         return AuraDownloadUtil.getDownloadNotificationHelper(this)
             .buildProgressNotification(
                 this,
-                R.mipmap.ic_launcher,
+                R.drawable.ic_notification_aa,
                 null,
                 "Downloading media for offline 3D playback",
                 downloads,

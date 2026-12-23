@@ -38,6 +38,7 @@ class AuraPlaybackService : MediaSessionService() {
         private const val PLAYBACK_NOTIFICATION_ID = 1001
         const val ACTION_SYNC_VISUAL_EFFECTS = "com.example.aura3d.SYNC_VISUAL_EFFECTS"
         const val ACTION_REBUILD_DECODER = "com.example.aura3d.REBUILD_DECODER"
+        const val EXTRA_OPEN_PLAYER = "extra_open_player"
     }
 
     private var mediaSession: MediaSession? = null
@@ -60,7 +61,8 @@ class AuraPlaybackService : MediaSessionService() {
         val initialPlayer = app.playerEngine.ensurePlayer()
 
         val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_PLAYER, true)
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -72,13 +74,13 @@ class AuraPlaybackService : MediaSessionService() {
         val seekBackButton = CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
             .setPlayerCommand(Player.COMMAND_SEEK_BACK)
             .setDisplayName("Rewind 10s")
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
             .build()
 
         val seekForwardButton = CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
             .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
             .setDisplayName("Forward 10s")
-            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
             .build()
 
         val sessionCallback = object : MediaSession.Callback {
@@ -86,14 +88,29 @@ class AuraPlaybackService : MediaSessionService() {
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo
             ): MediaSession.ConnectionResult {
-                val baseResult = super.onConnect(session, controller)
-                val sessionCommands = baseResult.availableSessionCommands.buildUpon()
+                val allowPlaybackControls =
+                    session.isMediaNotificationController(controller) ||
+                        session.isAutomotiveController(controller) ||
+                        session.isAutoCompanionController(controller) ||
+                        controller.isTrusted ||
+                        controller.packageName == packageName ||
+                        controller.packageName == "com.android.systemui" ||
+                        controller.controllerVersion == 0
+
+                if (!allowPlaybackControls) {
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                        .build()
+                }
+
+                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
                     .add(SessionCommand(ACTION_SYNC_VISUAL_EFFECTS, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_REBUILD_DECODER, Bundle.EMPTY))
                     .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+
+                return MediaSession.ConnectionResult.AcceptedResultBuilder()
                     .setAvailableSessionCommands(sessionCommands)
-                    .setAvailablePlayerCommands(baseResult.availablePlayerCommands)
+                    .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
                     .build()
             }
 

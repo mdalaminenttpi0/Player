@@ -12,6 +12,7 @@ import android.database.MatrixCursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -25,8 +26,12 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSessionService
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -158,25 +163,110 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `playback service initializes media session and notification provider`() {
+    fun `playback service initializes media session grants notification commands and controls player`() {
+        val app = ApplicationProvider.getApplicationContext<Aura3DApplication>()
         val controller = Robolectric.buildService(AuraPlaybackService::class.java).create()
         try {
             val service = controller.get()
             assertNotNull("AuraPlaybackService should create cleanly", service)
-            val session = service.onGetSession(
-                androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(
-                    "com.example",
-                    0,
-                    0,
-                    0,
-                    0,
-                    false,
-                    android.os.Bundle.EMPTY,
-                    false
+            val legacyController = androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                "com.android.systemui",
+                0,
+                0,
+                0, // controllerVersion = 0 (legacy/SystemUI/BT/MediaNotification)
+                0,
+                true,
+                android.os.Bundle.EMPTY,
+                false
+            )
+            // Verify session has active MediaSession & callback grants full notification/SystemUI/legacy commands
+            val session = service.onGetSession(legacyController)!!
+            assertNotNull("MediaSession should be active", session)
+            assertTrue(
+                "MediaSession must be registered with MediaSessionService for background notifications",
+                service.sessions.contains(session)
+            )
+            assertTrue(
+                "Rewind & Forward buttons should use SLOT_OVERFLOW to preserve Previous & Next",
+                session.mediaButtonPreferences.all { it.slots.contains(CommandButton.SLOT_OVERFLOW) }
+            )
+
+            // Populate ExoPlayer with 2 items so Next / Previous / Play / Pause are testable
+            val exo = app.playerEngine.ensurePlayer()
+            exo.setMediaItems(
+                listOf(
+                    MediaItem.Builder().setMediaId("track_1").setUri("https://example.com/1.mp4").build(),
+                    MediaItem.Builder().setMediaId("track_2").setUri("https://example.com/2.mp4").build()
                 )
             )
-            assertNotNull("MediaSession should be active", session)
-            assertTrue("MediaSession must be registered with MediaSessionService for background notifications", service.sessions.contains(session))
+            exo.prepare()
+            exo.pause()
+
+            // Bind real Media3 MediaController over session token (exercises onConnect + MediaSessionStub)
+            val future = MediaController.Builder(app, session.token).buildAsync()
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val mediaController = future.get()
+            try {
+                assertTrue(
+                    "MediaController must appear in session.connectedControllers",
+                    session.connectedControllers.isNotEmpty()
+                )
+                assertTrue(
+                    "onConnect must grant custom visual effects sync command",
+                    mediaController.availableSessionCommands.commands.any {
+                        it.customAction == AuraPlaybackService.ACTION_SYNC_VISUAL_EFFECTS
+                    }
+                )
+                assertTrue(
+                    "onConnect must grant custom decoder rebuild command",
+                    mediaController.availableSessionCommands.commands.any {
+                        it.customAction == AuraPlaybackService.ACTION_REBUILD_DECODER
+                    }
+                )
+                // Previously broken because super.onConnect returned Player.Commands.EMPTY!
+                assertTrue(
+                    "MediaController must be granted COMMAND_PLAY_PAUSE",
+                    mediaController.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
+                )
+                assertTrue(
+                    "MediaController must be granted COMMAND_SEEK_TO_NEXT",
+                    mediaController.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)
+                )
+                assertTrue(
+                    "MediaController must be granted COMMAND_SEEK_TO_PREVIOUS",
+                    mediaController.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
+                )
+                assertTrue(
+                    "MediaController must be granted COMMAND_STOP",
+                    mediaController.isCommandAvailable(Player.COMMAND_STOP)
+                )
+
+                mediaController.play()
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertTrue("Notification Play must set ExoPlayer playWhenReady=true", exo.playWhenReady)
+
+                mediaController.pause()
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertFalse("Notification Pause must set ExoPlayer playWhenReady=false", exo.playWhenReady)
+
+                mediaController.seekToNextMediaItem()
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals("Notification Next must advance to index 1", 1, exo.currentMediaItemIndex)
+
+                mediaController.seekToPreviousMediaItem()
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals("Notification Previous must return to index 0", 0, exo.currentMediaItemIndex)
+
+                // Also exercise real ACTION_MEDIA_BUTTON PendingIntent dispatch into MediaSessionService
+                val playPauseIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                    putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                }
+                service.onStartCommand(playPauseIntent, 0, 1)
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertTrue("ACTION_MEDIA_BUTTON Play/Pause must start playback", exo.playWhenReady)
+            } finally {
+                MediaController.releaseFuture(future)
+            }
         } finally {
             controller.destroy()
         }

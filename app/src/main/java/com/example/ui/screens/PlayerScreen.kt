@@ -777,7 +777,10 @@ fun PlayerScreen(
                     onToggleSubtitles = { viewModel.setSubtitlesEnabled(it) },
                     onOpenSubtitleFile = onOpenSubtitlePicker,
                     onToggleBackgroundAudio = { viewModel.setAudioOnlyMode(!uiState.isAudioOnlyMode) },
-                    onEnterPip = onEnterPip,
+                    onEnterPip = {
+                        viewModel.closeDrawer()
+                        onEnterPip()
+                    },
                     onOpenAudioOutputPicker = onOpenAudioOutputPicker,
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                     onAddBookmark = { viewModel.addBookmarkAtCurrentPosition() },
@@ -862,7 +865,10 @@ fun PlayerScreen(
                         onToggleSubtitles = { viewModel.setSubtitlesEnabled(it) },
                         onOpenSubtitleFile = onOpenSubtitlePicker,
                         onToggleBackgroundAudio = { viewModel.setAudioOnlyMode(!uiState.isAudioOnlyMode) },
-                        onEnterPip = onEnterPip,
+                        onEnterPip = {
+                            viewModel.closeDrawer()
+                            onEnterPip()
+                        },
                         onOpenAudioOutputPicker = onOpenAudioOutputPicker,
                         onToggleFavorite = { viewModel.toggleFavorite(it) },
                         onAddBookmark = { viewModel.addBookmarkAtCurrentPosition() },
@@ -2097,12 +2103,17 @@ private fun MiniBadge(text: String, color: Color) {
     }
 }
 
+@Composable
 private fun Modifier.combinedClickableWrapper(
     onClick: () -> Unit,
     onLongClick: () -> Unit
-): Modifier = this.pointerInput(Unit) {
-    detectTapGestures(
-        onTap = { onClick() },
-        onLongPress = { onLongClick() }
-    )
+): Modifier {
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
+    return this.pointerInput(Unit) {
+        detectTapGestures(
+            onTap = { latestOnClick() },
+            onLongPress = { latestOnLongClick() }
+        )
+    }
 }

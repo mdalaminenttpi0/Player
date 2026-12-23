@@ -44,6 +44,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.media.AuraPlaybackService
 import com.example.ui.PlayerViewModel
 import com.example.ui.components.SpatialAudioEqStudioContent
 import com.example.ui.screens.LaunchIntroScreen
@@ -53,6 +54,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.Aura3DTheme
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.TextPrimary
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -73,14 +75,18 @@ object RouteSpatialStudio
 @UnstableApi
 class MainActivity : ComponentActivity() {
 
+    private val openPlayerRequests = MutableStateFlow(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNavigationIntent(intent)
 
         setContent {
             Aura3DTheme {
                 val playerViewModel: PlayerViewModel = viewModel()
                 val navController = rememberNavController()
+                val openPlayerTick by openPlayerRequests.collectAsStateWithLifecycle()
 
                 // Zero-permission Photo Picker for selecting one or multiple videos
                 val videoPickerLauncher = rememberLauncherForActivityResult(
@@ -160,6 +166,15 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) { }
 
+                LaunchedEffect(openPlayerTick) {
+                    if (openPlayerTick > 0 &&
+                        navController.currentDestination?.hasRoute<RouteSplash>() != true &&
+                        navController.currentDestination?.hasRoute<RoutePlayer>() != true
+                    ) {
+                        navController.navigate(RoutePlayer) { launchSingleTop = true }
+                    }
+                }
+
                 NavHost(
                     navController = navController,
                     startDestination = RouteSplash,
@@ -172,6 +187,9 @@ class MainActivity : ComponentActivity() {
                                     navController.navigate(RouteLibrary) {
                                         popUpTo<RouteSplash> { inclusive = true }
                                         launchSingleTop = true
+                                    }
+                                    if (openPlayerRequests.value > 0) {
+                                        navController.navigate(RoutePlayer) { launchSingleTop = true }
                                     }
                                 }
                             }
@@ -248,6 +266,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNavigationIntent(intent)
+    }
+
+    private fun handleNavigationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(AuraPlaybackService.EXTRA_OPEN_PLAYER, false) == true) {
+            openPlayerRequests.value += 1
         }
     }
 
