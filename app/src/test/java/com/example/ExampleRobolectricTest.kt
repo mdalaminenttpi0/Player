@@ -149,6 +149,12 @@ class ExampleRobolectricTest {
         )
         assertTrue(memcCfg.hasMemc)
         assertTrue(memcCfg.isAnyActive)
+
+        // 8K frames must bypass heavy GL FBO allocation for smooth zero-copy playback
+        val enhancerCtrl = com.example.video.VisualEnhancerController().apply { updateConfig(aiUpscaleCfg) }
+        val glEffect8k = com.example.video.AuraGlVideoEnhancerEffect(enhancerCtrl, runSpatialPass = true)
+        assertTrue("8K frames must bypass offscreen GL FBO copies", glEffect8k.isNoOp(7680, 4320))
+        assertFalse("1080p frames should run GL enhancement when enabled", glEffect8k.isNoOp(1920, 1080))
     }
 
     @Test
@@ -157,6 +163,19 @@ class ExampleRobolectricTest {
         try {
             val service = controller.get()
             assertNotNull("AuraPlaybackService should create cleanly", service)
+            val session = service.onGetSession(
+                androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                    "com.example",
+                    0,
+                    0,
+                    0,
+                    0,
+                    false,
+                    android.os.Bundle.EMPTY,
+                    false
+                )
+            )
+            assertNotNull("MediaSession should be active", session)
         } finally {
             controller.destroy()
         }
@@ -214,6 +233,12 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").assertDoesNotExist()
             composeRule.onNodeWithTag("media_card_stream_audio_soundhelix_1").performClick()
             composeRule.waitForIdle()
+            val auraApp = app as Aura3DApplication
+            val audioPlayer = auraApp.playerEngine.exoPlayerFlow.value
+            assertNotNull("Audio playback must bind ExoPlayer immediately", audioPlayer)
+            assertTrue("Audio queue must be populated", (audioPlayer?.mediaItemCount ?: 0) > 0)
+            assertEquals("stream_audio_soundhelix_1", audioPlayer?.currentMediaItem?.mediaId)
+            assertTrue("Audio playWhenReady must be true", audioPlayer?.playWhenReady == true)
             composeRule.onNodeWithTag("audio_play_pause_button").assertExists()
             composeRule.onNodeWithTag("audio_mode_back_button").performClick()
             composeRule.waitForIdle()
@@ -274,6 +299,11 @@ class ExampleRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("media_card_stream_tears_of_steel_4k").performClick()
             composeRule.waitForIdle()
+            val videoPlayer = auraApp.playerEngine.exoPlayerFlow.value
+            assertNotNull("Video playback must bind ExoPlayer immediately", videoPlayer)
+            assertTrue("Video queue must be populated", (videoPlayer?.mediaItemCount ?: 0) > 0)
+            assertEquals("stream_tears_of_steel_4k", videoPlayer?.currentMediaItem?.mediaId)
+            assertTrue("Video playWhenReady must be true", videoPlayer?.playWhenReady == true)
             composeRule.onNodeWithTag("video_gesture_surface").assertExists()
             composeRule.onNodeWithTag("time_battery_overlay").assertExists()
             assertEquals(

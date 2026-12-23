@@ -7,6 +7,7 @@ import com.example.audio.SpectrumAnalyzerProcessor
 import com.example.data.local.AuraDatabase
 import com.example.data.local.PreferencesRepository
 import com.example.data.repository.MediaRepository
+import com.example.media.AuraPlayerEngine
 import com.example.video.VisualEnhancerController
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -34,6 +35,9 @@ class Aura3DApplication : Application() {
     lateinit var mediaRepository: MediaRepository
         private set
 
+    lateinit var playerEngine: AuraPlayerEngine
+        private set
+
     override fun onCreate() {
         super.onCreate()
         spectrumAnalyzerProcessor = SpectrumAnalyzerProcessor()
@@ -42,5 +46,6 @@ class Aura3DApplication : Application() {
         database = AuraDatabase.getInstance(this)
         preferencesRepository = PreferencesRepository(this)
         mediaRepository = MediaRepository(this, database)
+        playerEngine = AuraPlayerEngine(this)
     }
 }

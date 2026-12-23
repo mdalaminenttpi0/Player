@@ -225,6 +225,9 @@ class AuraGlVideoEnhancerEffect(
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
+        if (inputWidth.toLong() * inputHeight.toLong() > 3840L * 2160L) {
+            return true
+        }
         val cfg = controller.current()
         return !cfg.hasMemc && (!runSpatialPass || !cfg.hasSpatialEnhancement)
     }

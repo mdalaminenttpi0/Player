@@ -87,6 +87,14 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 25)
                 ) { uris ->
                     if (uris.isNotEmpty()) {
+                        uris.forEach { uri ->
+                            runCatching {
+                                contentResolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                        }
                         playerViewModel.addMultipleLocalMedia(uris)
                         if (uris.size == 1) {
                             navController.navigate(RoutePlayer) {

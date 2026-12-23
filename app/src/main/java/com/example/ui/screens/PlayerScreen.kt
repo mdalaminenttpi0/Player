@@ -140,6 +140,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.example.R
 import com.example.audio.AudioSpectrumSnapshot
@@ -977,13 +978,23 @@ private fun VideoPlaybackSurfaceLayer(
             surfaceWidthPx * 0.5f
         } else 0f
 
-        val surfaceModifier = when (uiState.activeAspectRatio) {
+        val isUltraHighRes = maxOf(uiState.videoWidth, uiState.videoHeight) > 4096
+        val useHardwareOverlaySurface = isUltraHighRes &&
+            !enhancerConfig.hasSpatialEnhancement &&
+            !uiState.splitCompareEnabled &&
+            abs(pinchScale - 1f) < 0.02f
+
+        val baseSurfaceModifier = when (uiState.activeAspectRatio) {
             AspectRatioMode.FIT, AspectRatioMode.ORIGINAL -> Modifier.aspectRatio(videoRatio)
             AspectRatioMode.FILL, AspectRatioMode.STRETCH -> Modifier.fillMaxSize()
             else -> Modifier.aspectRatio(uiState.activeAspectRatio.ratioValue ?: videoRatio)
         }
             .onSizeChanged { surfaceWidthPx = it.width }
-            .graphicsLayer {
+
+        val surfaceModifier = if (useHardwareOverlaySurface) {
+            baseSurfaceModifier
+        } else {
+            baseSurfaceModifier.graphicsLayer {
                 scaleX = pinchScale
                 scaleY = pinchScale
                 translationX = panOffset.x
@@ -995,11 +1006,12 @@ private fun VideoPlaybackSurfaceLayer(
                     )
                 }
             }
+        }
 
         if (player != null) {
             PlayerSurface(
                 player = player,
-                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                surfaceType = if (useHardwareOverlaySurface) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW,
                 modifier = surfaceModifier
             )
         }

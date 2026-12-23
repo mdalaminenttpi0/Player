@@ -1,17 +1,15 @@
 package com.example.ui
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
@@ -26,9 +24,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionToken
 import com.example.Aura3DApplication
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
@@ -45,7 +40,6 @@ import com.example.data.model.VisualEnhancerConfig
 import com.example.data.model.VisualEnhancerPreset
 import com.example.data.model.VisualizerTheme
 import com.example.media.AuraPlaybackService
-import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -53,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -175,13 +170,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _playerFlow = MutableStateFlow<Player?>(null)
     val playerFlow: StateFlow<Player?> = _playerFlow.asStateFlow()
 
-    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var attachedPlayer: Player? = null
+    private var attachedListener: Player.Listener? = null
     private var sleepTimerJob: Job? = null
     private var enrichMetadataJob: Job? = null
     private var preBoostSpeed: Float = 1.0f
-    private var pendingPlayRequest: Pair<MediaEntry, Boolean>? = null
 
     init {
+        viewModelScope.launch {
+            app.playerEngine.exoPlayerFlow.collectLatest { enginePlayer ->
+                if (enginePlayer != null && enginePlayer !== attachedPlayer) {
+                    bindDirectPlayer(enginePlayer)
+                }
+            }
+        }
         viewModelScope.launch {
             mediaRepository.ensureSeeded()
             val prefs = preferencesRepository.preferencesFlow.first()
@@ -230,37 +232,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.value = _uiState.value.copy(volumeBoostPercent = pct)
     }
 
-    private fun connectMediaController() {
-        val existing = _playerFlow.value as? MediaController
-        if (existing != null && existing.isConnected) return
-        if (controllerFuture != null) return
-        val sessionToken = SessionToken(app, ComponentName(app, AuraPlaybackService::class.java))
-        val future = MediaController.Builder(app, sessionToken).buildAsync()
-        controllerFuture = future
-        future.addListener(
-            {
-                runCatching {
-                    val controller = future.get()
-                    _playerFlow.value = controller
-                    attachPlayerListeners(controller)
-                    pendingPlayRequest?.let { (entry, forceAudio) ->
-                        pendingPlayRequest = null
-                        playMedia(entry, forceAudio, preserveUiControls = true)
-                    }
-                }.onFailure { err ->
-                    controllerFuture = null
-                    _playerFlow.value = null
-                    if (pendingPlayRequest != null) {
-                        showToast("Connecting playback engine...")
-                    }
-                }
-            },
-            ContextCompat.getMainExecutor(app)
-        )
+    private fun ensurePlaybackServiceStarted() {
+        runCatching {
+            app.startService(Intent(app, AuraPlaybackService::class.java))
+        }
+    }
+
+    private fun bindDirectPlayer(player: Player) {
+        if (attachedPlayer === player) return
+        attachedListener?.let { oldListener ->
+            runCatching { attachedPlayer?.removeListener(oldListener) }
+        }
+        attachedPlayer = player
+        _playerFlow.value = player
+        attachPlayerListeners(player)
     }
 
     private fun attachPlayerListeners(player: Player) {
-        player.addListener(object : Player.Listener {
+        _uiState.value = _uiState.value.copy(
+            isPlaying = player.isPlaying,
+            isBuffering = player.playbackState == Player.STATE_BUFFERING,
+            durationMs = player.duration.coerceAtLeast(0L)
+        )
+        refreshTracksAndMetadata(player)
+        val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _uiState.value = _uiState.value.copy(isPlaying = isPlaying)
             }
@@ -318,6 +313,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                _uiState.value = _uiState.value.copy(isBuffering = false, isPlaying = false)
                 if (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {
                     val cfg = _uiState.value.enhancerConfig
                     if (cfg.hasMemc || cfg.hasSpatialEnhancement) {
@@ -341,7 +337,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 showToast(error.localizedMessage ?: "Playback error (${error.errorCodeName})")
             }
-        })
+        }
+        attachedListener = listener
+        player.addListener(listener)
     }
 
     private fun refreshTracksAndMetadata(player: Player, tracks: Tracks = player.currentTracks) {
@@ -358,8 +356,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 when (group.type) {
                     C.TRACK_TYPE_VIDEO -> {
                         if (selected) {
-                            val res = if (format.height >= 2160) "4K UHD (${format.width}×${format.height})"
-                            else if (format.height > 0) "${format.width}×${format.height}" else "Adaptive"
+                            val maxDim = maxOf(format.width, format.height)
+                            val res = when {
+                                maxDim >= 7680 || format.height >= 4320 -> "8K UHD (${format.width}×${format.height})"
+                                maxDim >= 3840 || format.height >= 2160 -> "4K UHD (${format.width}×${format.height})"
+                                format.height > 0 -> "${format.width}×${format.height}"
+                                else -> "Adaptive"
+                            }
                             val fps = if (format.frameRate > 0) " • ${format.frameRate.toInt()}fps" else ""
                             val codec = format.sampleMimeType?.substringAfter('/')?.uppercase() ?: "H.264"
                             videoCodecSummary = "$codec • $res$fps"
@@ -491,14 +494,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         forceAudioMode: Boolean = false,
         preserveUiControls: Boolean = false
     ) {
-        val rawPlayer = _playerFlow.value
-        val activePlayer = if (rawPlayer is MediaController && !rawPlayer.isConnected) {
-            _playerFlow.value = null
-            controllerFuture = null
-            null
-        } else {
-            rawPlayer
-        }
+        val activePlayer = app.playerEngine.ensurePlayer()
+        bindDirectPlayer(activePlayer)
+        ensurePlaybackServiceStarted()
 
         val prefs = preferencesFlow.value
         val sameTypeAndBucket = libraryFlow.value.filter { item ->
@@ -515,7 +513,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val baseQueue = if (rawIdx >= 0) sameTypeAndBucket else listOf(entry) + sameTypeAndBucket
         val targetIdx = baseQueue.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
 
-        // Window queue around active track (max 40 items) to stay safely below Android Binder IPC 1MB limit
         val maxWindow = 40
         val queue = if (baseQueue.size > maxWindow) {
             val half = maxWindow / 2
@@ -538,30 +535,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
-        if (activePlayer != null) {
-            val mediaItems = queue.map { buildMediaItem(it) }
-            val startPosMs = if (entry.lastPositionMs > 0L &&
-                (entry.durationMs <= 0L || entry.lastPositionMs < entry.durationMs - 2_000L)
-            ) {
-                entry.lastPositionMs
-            } else {
-                0L
-            }
-            activePlayer.setMediaItems(mediaItems, startIndex, startPosMs)
-            val speed = if (preserveUiControls) {
-                _uiState.value.playbackSpeed
-            } else if (prefs.rememberSpeed) {
-                prefs.defaultSpeed
-            } else 1.0f
-            activePlayer.setPlaybackSpeed(speed)
-            applyRepeatModeToPlayer(activePlayer, _uiState.value.repeatMode)
-            activePlayer.playWhenReady = true
-            activePlayer.prepare()
-            activePlayer.play()
+        val mediaItems = queue.map { buildMediaItem(it) }
+        val startPosMs = if (entry.lastPositionMs > 0L &&
+            (entry.durationMs <= 0L || entry.lastPositionMs < entry.durationMs - 2_000L)
+        ) {
+            entry.lastPositionMs
         } else {
-            pendingPlayRequest = entry to forceAudioMode
-            connectMediaController()
+            0L
         }
+        activePlayer.setMediaItems(mediaItems, startIndex, startPosMs)
+        val speed = if (preserveUiControls) {
+            _uiState.value.playbackSpeed
+        } else if (prefs.rememberSpeed) {
+            prefs.defaultSpeed
+        } else 1.0f
+        activePlayer.setPlaybackSpeed(speed)
+        applyRepeatModeToPlayer(activePlayer, _uiState.value.repeatMode)
+        activePlayer.playWhenReady = true
+        activePlayer.prepare()
+        activePlayer.play()
+        _uiState.value = _uiState.value.copy(
+            isBuffering = activePlayer.playbackState == Player.STATE_BUFFERING
+        )
     }
 
     private fun buildMediaItem(entry: MediaEntry): MediaItem {
@@ -613,8 +608,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayPause() {
-        val player = _playerFlow.value ?: return
-        if (player.isPlaying) player.pause() else player.play()
+        val current = _uiState.value.currentMedia
+        val player = _playerFlow.value ?: app.playerEngine.ensurePlayer().also {
+            bindDirectPlayer(it)
+        }
+        if (player.mediaItemCount == 0 && current != null) {
+            playMedia(current, forceAudioMode = _uiState.value.isAudioOnlyMode, preserveUiControls = true)
+            return
+        }
+        when {
+            player.isPlaying -> player.pause()
+            player.playbackState == Player.STATE_ENDED -> {
+                player.seekTo(0L)
+                player.play()
+            }
+            player.playbackState == Player.STATE_IDLE -> {
+                player.prepare()
+                player.play()
+            }
+            else -> player.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -776,17 +789,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(decoderMode = videoMode, audioDecoderMode = audioMode)
             }
         }
-        val controller = _playerFlow.value as? MediaController
-        if (controller != null) {
-            val args = Bundle().apply {
-                putString("videoMode", videoMode.name)
-                putString("audioMode", audioMode.name)
-            }
-            controller.sendCustomCommand(
-                SessionCommand(AuraPlaybackService.ACTION_REBUILD_DECODER, Bundle.EMPTY),
-                args
-            )
-        }
+        app.playerEngine.rebuildDecoders(videoMode, audioMode)
         showToast("Video: ${videoMode.shortTag} • Audio: ${audioMode.shortTag}")
     }
 
@@ -976,10 +979,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             customSaturation = config.saturation,
             customBrightnessShift = config.brightnessShift
         )
-        (_playerFlow.value as? MediaController)?.sendCustomCommand(
-            SessionCommand(AuraPlaybackService.ACTION_SYNC_VISUAL_EFFECTS, Bundle.EMPTY),
-            Bundle.EMPTY
-        )
+        app.playerEngine.syncVisualEffects(config)
         if (persist) {
             viewModelScope.launch {
                 preferencesRepository.update {
@@ -1051,6 +1051,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addLocalMedia(uri: Uri, forcedType: MediaType? = null, autoPlay: Boolean = true) {
         viewModelScope.launch {
+            if (autoPlay) _uiState.value = _uiState.value.copy(isBuffering = true)
             val entry = mediaRepository.addLocalUri(uri, forcedType)
             if (autoPlay) playMedia(entry)
         }
@@ -1059,6 +1060,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun addMultipleLocalMedia(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
+            if (uris.size == 1) _uiState.value = _uiState.value.copy(isBuffering = true)
             var lastEntry: MediaEntry? = null
             uris.forEach { uri ->
                 lastEntry = mediaRepository.addLocalUri(uri, null)
@@ -1203,7 +1205,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        attachedListener?.let { listener ->
+            runCatching { attachedPlayer?.removeListener(listener) }
+        }
+        attachedListener = null
+        attachedPlayer = null
         super.onCleared()
     }
 }
