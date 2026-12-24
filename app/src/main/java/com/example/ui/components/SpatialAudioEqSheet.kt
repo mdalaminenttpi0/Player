@@ -99,6 +99,7 @@ import com.example.ui.theme.SpatialCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -141,6 +142,9 @@ fun SpatialAudioEqStudioContent(
     onResetFlat: () -> Unit,
     onSaveCustomPreset: (String) -> Unit,
     onVoiceClarityToggle: (Boolean) -> Unit = {},
+    onOrbit8dToggle: (Boolean) -> Unit = {},
+    onOrbit8dSpeedChange: (Float) -> Unit = {},
+    liveAzimuthDeg: Float = audioState.spatialAzimuthDeg,
     onDone: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -201,13 +205,16 @@ fun SpatialAudioEqStudioContent(
                         }
                         Column {
                             Text(
-                                text = "3D Speakers Controls",
+                                text = "8D Speaker Control",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary
                             )
                             Text(
-                                text = audioState.hardwareStatus.immersiveLevelLabel +
-                                    if (audioState.hardwareStatus.isSpatializerEnabled) " • HW Active" else " • Tap speaker On/Off",
+                                text = when {
+                                    audioState.orbit8dEnabled -> "8D Auto-Orbit Active • ${liveAzimuthDeg.roundToInt()}°"
+                                    audioState.hardwareStatus.isSpatializerEnabled -> "${audioState.hardwareStatus.immersiveLevelLabel} • 8D DSP"
+                                    else -> "8D Spatial Engine • Tap or aim ring"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SpatialCyan
                             )
@@ -261,12 +268,12 @@ fun SpatialAudioEqStudioContent(
                     }
                 }
 
-                // Switcher between 3D Speakers Controls & Soundstage Radar
+                // Switcher between 8D Speaker Ring & Soundstage Sphere
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val modes = listOf("3D Speakers Ring", "Soundstage Sphere")
+                    val modes = listOf("8D Speaker Ring", "Soundstage Sphere")
                     modes.forEachIndexed { idx, label ->
                         val selected = spatialViewMode == idx
                         FilterChip(
@@ -284,23 +291,100 @@ fun SpatialAudioEqStudioContent(
                     }
                 }
 
+                // 8D Auto-Orbit control card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianCard,
+                    border = BorderStroke(1.dp, if (audioState.orbit8dEnabled) SpatialCyan.copy(alpha = 0.55f) else GlassBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = "8D Auto-Orbit Rotation",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = if (audioState.orbit8dEnabled) {
+                                        "360° surround circling at ${audioState.orbit8dSpeedDegPerSec.roundToInt()}°/sec"
+                                    } else {
+                                        "Continuously orbits audio around all 8 speakers"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (audioState.orbit8dEnabled) SpatialCyan else TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = audioState.orbit8dEnabled,
+                                onCheckedChange = onOrbit8dToggle,
+                                modifier = Modifier.testTag("orbit_8d_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBlack,
+                                    checkedTrackColor = SpatialCyan
+                                )
+                            )
+                        }
+                        if (audioState.orbit8dEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Orbit Speed",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                                Slider(
+                                    value = audioState.orbit8dSpeedDegPerSec,
+                                    onValueChange = onOrbit8dSpeedChange,
+                                    valueRange = 15f..150f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("orbit_8d_speed_slider"),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = SpatialCyan
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (spatialViewMode == 0) {
                     Text(
-                        text = "Tap on the speaker to turn it On/Off (${audioState.speakerChannelsEnabled.count { it }}/8 active)",
+                        text = "Tap any speaker On/Off (${audioState.speakerChannelsEnabled.count { it }}/8 active) or drag ring to aim 8D sound",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Speakers3DControlRing(
+                    Speakers8DControlRing(
                         speakersEnabled = audioState.speakerChannelsEnabled,
                         spectrum = spectrum,
                         dolbyEnabled = audioState.dolbyAtmosEnabled,
+                        liveAzimuthDeg = if (audioState.orbit8dEnabled) liveAzimuthDeg else audioState.spatialAzimuthDeg,
+                        orbit8dEnabled = audioState.orbit8dEnabled,
                         onToggleSpeaker = onToggleSpeakerChannel,
+                        onAimAzimuth = { deg ->
+                            onSpatialCoordinatesChange(deg, audioState.spatialElevationDeg, audioState.spatialWidth)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(256.dp)
+                            .height(264.dp)
+                            .testTag("speakers_8d_ring")
                     )
                 } else {
                     // Interactive 3D Soundstage Radar
@@ -309,8 +393,9 @@ fun SpatialAudioEqStudioContent(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val effectiveAz = if (audioState.orbit8dEnabled) liveAzimuthDeg else audioState.spatialAzimuthDeg
                         SpatialSoundstageSphere(
-                            azimuthDeg = audioState.spatialAzimuthDeg,
+                            azimuthDeg = effectiveAz,
                             elevationDeg = audioState.spatialElevationDeg,
                             spatialWidth = audioState.spatialWidth,
                             spectrum = spectrum,
@@ -322,12 +407,12 @@ fun SpatialAudioEqStudioContent(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            TelemetryBadgeRow("Azimuth", "${audioState.spatialAzimuthDeg.roundToInt()}°")
+                            TelemetryBadgeRow("8D Azimuth", "${effectiveAz.roundToInt()}°")
                             TelemetryBadgeRow("Elevation", "${audioState.spatialElevationDeg.roundToInt()}° Atmos")
                             TelemetryBadgeRow("Width", "${(audioState.spatialWidth * 100).roundToInt()}%")
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Drag the cyan orb to reposition the 3D soundstage.",
+                                text = "Drag the cyan orb to reposition the 8D soundstage.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -694,11 +779,14 @@ fun SpatialAudioEqStudioContent(
 }
 
 @Composable
-fun Speakers3DControlRing(
+fun Speakers8DControlRing(
     speakersEnabled: List<Boolean>,
     spectrum: AudioSpectrumSnapshot,
     dolbyEnabled: Boolean,
+    liveAzimuthDeg: Float,
+    orbit8dEnabled: Boolean,
     onToggleSpeaker: (Int) -> Unit,
+    onAimAzimuth: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -710,23 +798,42 @@ fun Speakers3DControlRing(
                     colors = listOf(Color(0xFF0E222B), ObsidianBlack)
                 )
             )
-            .border(1.dp, if (dolbyEnabled) SpatialCyan.copy(alpha = 0.35f) else GlassBorder, RoundedCornerShape(18.dp))
+            .border(1.dp, if (dolbyEnabled) SpatialCyan.copy(alpha = 0.42f) else GlassBorder, RoundedCornerShape(18.dp))
+            .pointerInput(dolbyEnabled) {
+                detectDragGestures { change, _ ->
+                    if (!dolbyEnabled) return@detectDragGestures
+                    change.consume()
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val dx = change.position.x - cx
+                    val dy = change.position.y - cy
+                    if (hypot(dx, dy) > 8f) {
+                        val angleRad = atan2(dy, dx)
+                        val deg = ((Math.toDegrees(angleRad.toDouble()).toFloat() + 90f + 540f) % 360f) - 180f
+                        onAimAzimuth(deg)
+                    }
+                }
+            }
     ) {
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val cx = widthPx / 2f
         val cy = heightPx / 2f
         val ringR = min(cx, cy) * 0.68f
+        val beamRad = Math.toRadians((liveAzimuthDeg - 90f).toDouble()).toFloat()
+        val beamR = ringR * 0.72f
+        val orbX = cx + cos(beamRad) * beamR
+        val orbY = cy + sin(beamRad) * beamR
 
-        // Dashed spatial connection beams & concentric acoustic ripples
+        // 8D ring tracks, dashed spatial beams, rotating 8D sound focal orb & concentric ripples
         Canvas(modifier = Modifier.fillMaxSize()) {
             val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-            listOf(1.0f, 0.62f).forEach { scale ->
+            listOf(1.0f, 0.72f, 0.44f).forEachIndexed { ringIdx, scale ->
                 drawCircle(
-                    color = SpatialCyan.copy(alpha = 0.14f),
+                    color = SpatialCyan.copy(alpha = if (ringIdx == 1 && orbit8dEnabled) 0.34f else 0.14f),
                     center = Offset(cx, cy),
                     radius = ringR * scale,
-                    style = Stroke(width = 1.4f)
+                    style = Stroke(width = if (ringIdx == 1 && orbit8dEnabled) 2.2f else 1.4f)
                 )
             }
 
@@ -736,18 +843,46 @@ fun Speakers3DControlRing(
                 val sx = cx + cos(rad) * ringR
                 val sy = cy + sin(rad) * ringR
                 val energy = spectrum.bands16.getOrElse((idx * 2) % 16) { 0f }
+                val angleDiff = abs(((liveAzimuthDeg - spec.angleDeg + 540f) % 360f) - 180f)
+                val proximityBoost = if (isOn && angleDiff < 55f) (1f - angleDiff / 55f) * 0.45f else 0f
 
                 drawLine(
-                    color = if (isOn) SpatialCyan.copy(alpha = 0.45f + energy * 0.45f)
-                    else Color.White.copy(alpha = 0.10f),
+                    color = if (isOn) SpatialCyan.copy(alpha = (0.35f + energy * 0.4f + proximityBoost).coerceIn(0f, 1f))
+                    else Color.White.copy(alpha = 0.08f),
                     start = Offset(cx, cy),
                     end = Offset(sx, sy),
-                    strokeWidth = if (isOn) 2.2f else 1.2f,
+                    strokeWidth = if (isOn) (2.2f + proximityBoost * 3f) else 1.2f,
                     pathEffect = dashEffect
                 )
             }
 
-            // Central 3D glowing listener UFO/head pod
+            // Live 8D directional sound beam & orbiting node
+            if (dolbyEnabled) {
+                drawLine(
+                    brush = Brush.linearGradient(
+                        colors = listOf(EmeraldBright.copy(alpha = 0.9f), SpatialCyan.copy(alpha = 0.85f)),
+                        start = Offset(cx, cy),
+                        end = Offset(orbX, orbY)
+                    ),
+                    start = Offset(cx, cy),
+                    end = Offset(orbX, orbY),
+                    strokeWidth = 3.5f,
+                    cap = StrokeCap.Round
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(EmeraldBright.copy(alpha = 0.68f), Color.Transparent),
+                        center = Offset(orbX, orbY),
+                        radius = 28f
+                    ),
+                    center = Offset(orbX, orbY),
+                    radius = 28f
+                )
+                drawCircle(color = EmeraldBright, center = Offset(orbX, orbY), radius = 9f)
+                drawCircle(color = Color.White, center = Offset(orbX, orbY), radius = 4f)
+            }
+
+            // Central 8D glowing listener head pod
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -770,7 +905,7 @@ fun Speakers3DControlRing(
             drawCircle(color = Color(0xFFEAF6FF), center = Offset(cx, cy - 3f), radius = 8f)
         }
 
-        // 8 Interactive 3D Speaker Cones around the listener pod (48.dp touch targets)
+        // 8 Interactive 8D Speaker Cones around the listener pod (52.dp touch targets)
         val nodeSizePx = with(density) { 52.dp.toPx() }
         SPEAKER_RING_SPECS.forEachIndexed { idx, spec ->
             val isOn = dolbyEnabled && speakersEnabled.getOrElse(idx) { true }

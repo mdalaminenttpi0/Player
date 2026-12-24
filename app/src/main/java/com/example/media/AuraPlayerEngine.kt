@@ -127,6 +127,8 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         currentVideoMode = videoMode
         currentAudioMode = audioMode
         glEffectsAttached = false
+        app.activeVideoDecoderFlow.value = "Auto"
+        app.activeAudioDecoderFlow.value = "Auto"
 
         val newPlayer = buildExoPlayer(videoMode, audioMode)
         _exoPlayerFlow.value = newPlayer
@@ -158,7 +160,7 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
             DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
         }
         val audioExtMode = when (audioMode) {
-            DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
         }
@@ -171,7 +173,13 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
-                    .setAudioProcessors(arrayOf(app.spectrumAnalyzerProcessor))
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(
+                        arrayOf(
+                            app.spatial8DAudioProcessor,
+                            app.spectrumAnalyzerProcessor
+                        )
+                    )
                     .build()
             }
 
@@ -227,11 +235,8 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
                 }
             )
             setEnableDecoderFallback(true)
-            setEnableAudioFloatOutput(true)
+            setEnableAudioFloatOutput(false)
             setAllowedVideoJoiningTimeMs(5_000L)
-            forceEnableMediaCodecAsynchronousQueueing()
-            experimentalSetEnableMediaCodecVideoRendererPrewarming(true)
-            experimentalSetParseAv1SampleDependencies(true)
             setMediaCodecSelector(AuraMediaCodecSelector(videoMode, audioMode))
         }
 
@@ -244,7 +249,7 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
                 .setAllowVideoMixedMimeTypeAdaptiveness(true)
                 .setAllowVideoNonSeamlessAdaptiveness(true)
                 .setAllowVideoMixedDecoderSupportAdaptiveness(true)
-                .setConstrainAudioChannelCountToDeviceCapabilities(false)
+                .setConstrainAudioChannelCountToDeviceCapabilities(true)
                 .setAllowAudioMixedMimeTypeAdaptiveness(true)
                 .setAllowAudioMixedSampleRateAdaptiveness(true)
                 .setAllowAudioMixedChannelCountAdaptiveness(true)

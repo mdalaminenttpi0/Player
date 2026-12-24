@@ -45,11 +45,15 @@ class AuraMediaCodecSelector(
             mode: DecoderMode
         ): List<MediaCodecInfo> {
             if (codecs.isEmpty()) return emptyList()
-            val (software, hardware) = codecs.partition { info ->
+            val (software, rawHardware) = codecs.partition { info ->
                 info.softwareOnly || isSoftwareCodecName(info.name)
             }
+            val hardware = rawHardware.sortedWith(
+                compareByDescending<MediaCodecInfo> { it.hardwareAccelerated }
+                    .thenByDescending { it.vendor }
+            )
             return when (mode) {
-                DecoderMode.HARDWARE -> if (hardware.isNotEmpty()) hardware else software
+                DecoderMode.HARDWARE -> hardware + software
                 DecoderMode.HW_PLUS -> hardware + software
                 DecoderMode.SOFTWARE -> software + hardware
             }
@@ -62,6 +66,7 @@ class AuraMediaCodecSelector(
                 lower.startsWith("omx.google.") ||
                 lower.contains("ffmpeg") ||
                 lower.contains(".sw.") ||
+                lower.contains(".soft.") ||
                 lower.endsWith(".sw")
         }
 

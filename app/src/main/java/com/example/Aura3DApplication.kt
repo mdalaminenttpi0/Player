@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import androidx.media3.common.util.UnstableApi
+import com.example.audio.Spatial8DAudioProcessor
 import com.example.audio.SpatialAudioEngine
 import com.example.audio.SpectrumAnalyzerProcessor
 import com.example.data.local.AuraDatabase
@@ -13,6 +14,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 @UnstableApi
 class Aura3DApplication : Application() {
+
+    lateinit var spatial8DAudioProcessor: Spatial8DAudioProcessor
+        private set
 
     lateinit var spectrumAnalyzerProcessor: SpectrumAnalyzerProcessor
         private set
@@ -40,8 +44,9 @@ class Aura3DApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        spatial8DAudioProcessor = Spatial8DAudioProcessor()
         spectrumAnalyzerProcessor = SpectrumAnalyzerProcessor()
-        spatialAudioEngine = SpatialAudioEngine(this)
+        spatialAudioEngine = SpatialAudioEngine(this, spatial8DAudioProcessor)
         visualEnhancerController = VisualEnhancerController()
         database = AuraDatabase.getInstance(this)
         preferencesRepository = PreferencesRepository(this)

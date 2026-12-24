@@ -45,10 +45,15 @@ data class SpatialAudioState(
     val dolbyAtmosEnabled: Boolean = true,
     val voiceClarityEnabled: Boolean = false,
     val speakerChannelsEnabled: List<Boolean> = List(8) { true }, // FL, C, FR, SR, RR, RL, SL, Sub/Atmos
+    val orbit8dEnabled: Boolean = false,
+    val orbit8dSpeedDegPerSec: Float = 45f,
     val hardwareStatus: SpatialHardwareStatus = SpatialHardwareStatus()
 )
 
-class SpatialAudioEngine(private val context: Context) {
+class SpatialAudioEngine(
+    private val context: Context,
+    private val spatial8dProcessor: Spatial8DAudioProcessor? = null
+) {
 
     companion object {
         private const val TAG = "SpatialAudioEngine"
@@ -61,6 +66,9 @@ class SpatialAudioEngine(private val context: Context) {
     private val _state = MutableStateFlow(SpatialAudioState())
     val state: StateFlow<SpatialAudioState> = _state.asStateFlow()
 
+    val liveAzimuthFlow: StateFlow<Float>?
+        get() = spatial8dProcessor?.liveAzimuthFlow
+
     private var currentSessionId: Int = 0
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var legacyEqualizer: Equalizer? = null
@@ -72,6 +80,7 @@ class SpatialAudioEngine(private val context: Context) {
 
     init {
         refreshHardwareSpatializerStatus()
+        syncProcessorConfig(_state.value)
     }
 
     fun refreshHardwareSpatializerStatus() {
@@ -302,18 +311,46 @@ class SpatialAudioEngine(private val context: Context) {
         applyCurrentParameters()
     }
 
+    fun setOrbit8dEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(orbit8dEnabled = enabled)
+        applyCurrentParameters()
+    }
+
+    fun setOrbit8dSpeed(degPerSec: Float) {
+        _state.value = _state.value.copy(orbit8dSpeedDegPerSec = degPerSec.coerceIn(15f, 150f))
+        applyCurrentParameters()
+    }
+
     fun resetSpeakers() {
         _state.value = _state.value.copy(
             speakerChannelsEnabled = List(8) { true },
             spatialAzimuthDeg = 0f,
             spatialElevationDeg = 20f,
-            spatialWidth = 0.75f
+            spatialWidth = 0.75f,
+            orbit8dEnabled = false,
+            orbit8dSpeedDegPerSec = 45f
         )
         applyCurrentParameters()
     }
 
+    private fun syncProcessorConfig(current: SpatialAudioState) {
+        spatial8dProcessor?.updateConfig(
+            Spatial8DAudioProcessor.Config(
+                dolbyAtmosEnabled = current.dolbyAtmosEnabled,
+                azimuthDeg = current.spatialAzimuthDeg,
+                elevationDeg = current.spatialElevationDeg,
+                spatialWidth = current.spatialWidth,
+                virtualizerStrength = (current.virtualizer3D / 1000f).coerceIn(0f, 1f),
+                orbit8dEnabled = current.orbit8dEnabled,
+                orbit8dSpeedDegPerSec = current.orbit8dSpeedDegPerSec,
+                speakersEnabled = current.speakerChannelsEnabled
+            )
+        )
+    }
+
     private fun applyCurrentParameters() {
         val current = _state.value
+        syncProcessorConfig(current)
         val speakers = current.speakerChannelsEnabled
         val leftActiveCount = listOf(0, 5, 6).count { speakers.getOrElse(it) { true } }
         val rightActiveCount = listOf(2, 3, 4).count { speakers.getOrElse(it) { true } }

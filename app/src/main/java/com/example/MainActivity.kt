@@ -337,6 +337,7 @@ private fun SpatialStudioFullScreen(
     onBack: () -> Unit
 ) {
     val spatialState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
+    val live8dAzimuth by viewModel.live8dAzimuthFlow.collectAsStateWithLifecycle()
     val spectrum by viewModel.spectrumFlow.collectAsStateWithLifecycle()
     val eqPresets by viewModel.eqPresetsFlow.collectAsStateWithLifecycle()
 
@@ -364,7 +365,7 @@ private fun SpatialStudioFullScreen(
                     )
                 }
                 Text(
-                    text = "3D Sound Image & 16-Band EQ",
+                    text = "8D Speaker Control & 16-Band EQ",
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary
                 )
@@ -387,6 +388,9 @@ private fun SpatialStudioFullScreen(
                 onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
                 onResetFlat = { viewModel.spatialAudioEngine.resetFlat() },
                 onSaveCustomPreset = { viewModel.saveCurrentAsCustomEqPreset(it) },
+                onOrbit8dToggle = { viewModel.spatialAudioEngine.setOrbit8dEnabled(it) },
+                onOrbit8dSpeedChange = { viewModel.spatialAudioEngine.setOrbit8dSpeed(it) },
+                liveAzimuthDeg = live8dAzimuth,
                 onDone = onBack,
                 modifier = Modifier.weight(1f)
             )

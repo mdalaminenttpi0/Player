@@ -135,6 +135,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     val spectrumFlow: StateFlow<AudioSpectrumSnapshot> = app.spectrumAnalyzerProcessor.spectrumFlow
     val spatialAudioState: StateFlow<SpatialAudioState> = spatialAudioEngine.state
+    val live8dAzimuthFlow: StateFlow<Float> = spatialAudioEngine.liveAzimuthFlow ?: MutableStateFlow(0f)
     val activeVideoDecoderFlow: StateFlow<String> = app.activeVideoDecoderFlow.asStateFlow()
     val activeAudioDecoderFlow: StateFlow<String> = app.activeAudioDecoderFlow.asStateFlow()
     val enhancerConfigFlow: StateFlow<VisualEnhancerConfig> = app.visualEnhancerController.configFlow

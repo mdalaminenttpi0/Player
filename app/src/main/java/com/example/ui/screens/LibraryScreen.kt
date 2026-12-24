@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -38,9 +39,12 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -411,6 +415,137 @@ fun LibraryScreen(
                         }
                     }
                 }
+            }
+
+            uiState.currentMedia?.let { activeMedia ->
+                QuickPlayBar(
+                    entry = activeMedia,
+                    isPlaying = uiState.isPlaying,
+                    positionMs = uiState.currentPositionMs,
+                    durationMs = uiState.durationMs,
+                    onTogglePlayPause = { viewModel.togglePlayPause() },
+                    onQuickPlay = {
+                        if (!uiState.isPlaying) {
+                            viewModel.togglePlayPause()
+                        }
+                        onOpenPlayer()
+                    },
+                    onOpenPlayer = onOpenPlayer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickPlayBar(
+    entry: MediaEntry,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onTogglePlayPause: () -> Unit,
+    onQuickPlay: () -> Unit,
+    onOpenPlayer: () -> Unit
+) {
+    val isVideo = entry.mediaType == MediaType.VIDEO
+    val accent = if (isVideo) EmeraldPrimary else SpatialCyan
+    val effectiveDuration = if (durationMs > 0L) durationMs else entry.durationMs
+    val subtitleText = buildString {
+        append(if (isPlaying) "Playing" else "Paused")
+        if (effectiveDuration > 0L) {
+            append(" • ${formatTime(positionMs)} / ${formatTime(effectiveDuration)}")
+        } else if (positionMs > 0L) {
+            append(" • ${formatTime(positionMs)}")
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ObsidianElevated,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpenPlayer)
+            .testTag("quick_play_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Audiotrack,
+                    contentDescription = entry.title,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isPlaying) accent else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier.testTag("quick_play_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.cd_play_pause),
+                    tint = TextPrimary
+                )
+            }
+
+            Button(
+                onClick = onQuickPlay,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = ObsidianBlack
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("quick_play_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Quick Play",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

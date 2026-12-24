@@ -108,6 +108,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -202,6 +203,7 @@ fun PlayerScreen(
     val preferences by viewModel.preferencesFlow.collectAsStateWithLifecycle()
     val spectrum by viewModel.spectrumFlow.collectAsStateWithLifecycle()
     val spatialState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
+    val live8dAzimuth by viewModel.live8dAzimuthFlow.collectAsStateWithLifecycle()
     val queue by viewModel.libraryFlow.collectAsStateWithLifecycle()
     val eqPresets by viewModel.eqPresetsFlow.collectAsStateWithLifecycle()
     val player by viewModel.playerFlow.collectAsStateWithLifecycle()
@@ -466,6 +468,10 @@ fun PlayerScreen(
                     activeHud = GestureHudType.ZOOM
                     hudText = "${(newScale * 100f).roundToInt()}%"
                     hudInteractionTick++
+                    controlsInteractionTick++
+                },
+                onPanDrag = { newPan ->
+                    panOffset = newPan
                     controlsInteractionTick++
                 },
                 onPinchEnd = {
@@ -816,7 +822,10 @@ fun PlayerScreen(
                     onResetSpeakers = { viewModel.spatialAudioEngine.resetSpeakers() },
                     onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
                     onResetEqFlat = { viewModel.spatialAudioEngine.resetFlat() },
-                    onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) }
+                    onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) },
+                    onOrbit8dToggle = { viewModel.spatialAudioEngine.setOrbit8dEnabled(it) },
+                    onOrbit8dSpeedChange = { viewModel.spatialAudioEngine.setOrbit8dSpeed(it) },
+                    live8dAzimuthDeg = live8dAzimuth
                 )
             }
         } else {
@@ -900,7 +909,10 @@ fun PlayerScreen(
                         onResetSpeakers = { viewModel.spatialAudioEngine.resetSpeakers() },
                         onReverbChange = { viewModel.spatialAudioEngine.setReverbMode(it) },
                         onResetEqFlat = { viewModel.spatialAudioEngine.resetFlat() },
-                        onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) }
+                        onSaveCustomEqPreset = { viewModel.saveCurrentAsCustomEqPreset(it) },
+                        onOrbit8dToggle = { viewModel.spatialAudioEngine.setOrbit8dEnabled(it) },
+                        onOrbit8dSpeedChange = { viewModel.spatialAudioEngine.setOrbit8dSpeed(it) },
+                        live8dAzimuthDeg = live8dAzimuth
                     )
                 }
             }
@@ -918,6 +930,7 @@ private fun VideoPlaybackSurfaceLayer(
     pinchScale: Float,
     panOffset: Offset,
     onPinchTransform: (Float, Offset) -> Unit,
+    onPanDrag: (Offset) -> Unit,
     onPinchEnd: () -> Unit,
     onSingleTap: () -> Unit,
     onDoubleTapLeft: () -> Unit,
@@ -950,6 +963,7 @@ private fun VideoPlaybackSurfaceLayer(
     val currentOnLongPressStart by rememberUpdatedState(onLongPressStart)
     val currentOnLongPressEnd by rememberUpdatedState(onLongPressEnd)
     val currentOnPinchTransform by rememberUpdatedState(onPinchTransform)
+    val currentOnPanDrag by rememberUpdatedState(onPanDrag)
     val currentOnPinchEnd by rememberUpdatedState(onPinchEnd)
     val currentOnBrightnessDrag by rememberUpdatedState(onBrightnessDrag)
     val currentOnVolumeDrag by rememberUpdatedState(onVolumeDrag)
@@ -1001,11 +1015,13 @@ private fun VideoPlaybackSurfaceLayer(
         }
 
         if (player != null) {
-            PlayerSurface(
-                player = player,
-                surfaceType = if (useHardwareOverlaySurface) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW,
-                modifier = surfaceModifier
-            )
+            key(player, useHardwareOverlaySurface) {
+                PlayerSurface(
+                    player = player,
+                    surfaceType = if (useHardwareOverlaySurface) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW,
+                    modifier = surfaceModifier
+                )
+            }
         }
 
         // Transparent gesture overlay sitting ABOVE PlayerSurface so TextureView never swallows taps/pinches
@@ -1038,6 +1054,7 @@ private fun VideoPlaybackSurfaceLayer(
 
                         var isTransform = false
                         var isHorizontalDrag: Boolean? = null
+                        var zoomDragMode = 0 // 0=undecided, 1=pan, 2=brightness/volume
                         var dragSlopPassed = false
                         var accumDelta = Offset.Zero
                         var dragAccumY = 0f
@@ -1052,8 +1069,11 @@ private fun VideoPlaybackSurfaceLayer(
                                     isTransform = true
                                     if (isHorizontalDrag == true) {
                                         currentOnHorizontalSeekEnd()
+                                    } else if (isHorizontalDrag == false) {
+                                        currentOnVerticalDragEnd()
                                     }
                                     isHorizontalDrag = null
+                                    zoomDragMode = 0
                                 }
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
@@ -1084,18 +1104,42 @@ private fun VideoPlaybackSurfaceLayer(
                                 }
 
                                 if (dragSlopPassed) {
+                                    change.consume()
                                     if (latestScale > 1.02f) {
-                                        val maxX = (size.width * (latestScale - 1f)) * 0.5f
-                                        val maxY = (size.height * (latestScale - 1f)) * 0.5f
-                                        val nextPan = Offset(
-                                            x = (latestPan.x + delta.x).coerceIn(-maxX, maxX),
-                                            y = (latestPan.y + delta.y).coerceIn(-maxY, maxY)
-                                        )
-                                        latestPan = nextPan
-                                        currentOnPinchTransform(latestScale, nextPan)
-                                        change.consume()
+                                        if (zoomDragMode == 0) {
+                                            val isSideVerticalZone =
+                                                firstDown.position.x < size.width * 0.36f ||
+                                                    firstDown.position.x > size.width * 0.64f
+                                            if (isSideVerticalZone && abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
+                                                zoomDragMode = 2
+                                                isHorizontalDrag = false
+                                            } else {
+                                                zoomDragMode = 1
+                                            }
+                                        }
+                                        if (zoomDragMode == 2) {
+                                            dragAccumY += -delta.y
+                                            val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
+                                            if (abs(dragAccumY) >= stepThreshold) {
+                                                val steps = (dragAccumY / stepThreshold).toInt()
+                                                dragAccumY -= steps * stepThreshold
+                                                if (firstDown.position.x < size.width / 2f) {
+                                                    currentOnBrightnessDrag(steps)
+                                                } else {
+                                                    currentOnVolumeDrag(steps * 2)
+                                                }
+                                            }
+                                        } else {
+                                            val maxX = (size.width * (latestScale - 1f)) * 0.5f
+                                            val maxY = (size.height * (latestScale - 1f)) * 0.5f
+                                            val nextPan = Offset(
+                                                x = (latestPan.x + delta.x).coerceIn(-maxX, maxX),
+                                                y = (latestPan.y + delta.y).coerceIn(-maxY, maxY)
+                                            )
+                                            latestPan = nextPan
+                                            currentOnPanDrag(nextPan)
+                                        }
                                     } else {
-                                        change.consume()
                                         if (isHorizontalDrag == null) {
                                             if (abs(accumDelta.x) > abs(accumDelta.y) + 4f) {
                                                 isHorizontalDrag = true

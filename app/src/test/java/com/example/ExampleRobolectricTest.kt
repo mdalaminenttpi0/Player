@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -35,6 +36,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSessionService
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.audio.Spatial8DAudioProcessor
 import com.example.audio.SpatialAudioEngine
 import com.example.audio.SpectrumAnalyzerProcessor
 import com.example.data.local.AuraDatabase
@@ -121,6 +123,30 @@ class ExampleRobolectricTest {
         val actualOut = ByteArray(outBuf.remaining())
         outBuf.get(actualOut)
         assertTrue("SpectrumAnalyzerProcessor must pass PCM samples identically", expectedCopy.contentEquals(actualOut))
+
+        // Verify Spatial8DAudioProcessor actively transforms 8D stereo PCM output & tracks orbit azimuth
+        val spatial8d = Spatial8DAudioProcessor()
+        val spatialEngine = SpatialAudioEngine(context, spatial8d)
+        spatial8d.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+        spatial8d.flush()
+        spatialEngine.setOrbit8dEnabled(true)
+        spatialEngine.setOrbit8dSpeed(90f)
+        spatialEngine.toggleSpeakerChannel(2) // Mute Front Right
+        val stereoIn = ByteBuffer.allocateDirect(4096 * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until 4096) {
+            stereoIn.putShort(8000)
+            stereoIn.putShort(8000)
+        }
+        stereoIn.flip()
+        spatial8d.queueInput(stereoIn)
+        val spatialOut = spatial8d.getOutput()
+        assertEquals(4096 * 4, spatialOut.remaining())
+        val firstL = spatialOut.getShort().toInt()
+        val firstR = spatialOut.getShort().toInt()
+        assertTrue("8D Speaker Ring must actively alter stereo channels", firstL != firstR || firstL != 8000)
+        assertTrue("8D Auto-Orbit must advance live azimuth", spatial8d.liveAzimuthFlow.value > 0.1f)
+        spatialEngine.resetSpeakers()
+        assertFalse("Reset speakers must reset Auto-Orbit", spatialEngine.state.value.orbit8dEnabled)
 
         // Verify DecoderMode + AuraMediaCodecSelector helpers
         assertEquals(DecoderMode.HW_PLUS, PlayerPreferences().decoderMode)
@@ -375,12 +401,15 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("settings_video_decoder_HW_PLUS").performScrollTo().performClick()
             composeRule.onNodeWithTag("settings_audio_decoder_HW_PLUS").performScrollTo().performClick()
 
-            // Open 3D Speakers & 8/16-Band EQ Studio from Settings
+            // Open 8D Speaker Control & 8/16-Band EQ Studio from Settings
             composeRule.onNodeWithTag("settings_open_3d_studio").performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("dolby_atmos_switch").assertExists()
             composeRule.onNodeWithTag("voice_clarity_switch").assertExists().performClick()
             composeRule.onNodeWithTag("voice_clarity_switch").performClick()
+            composeRule.onNodeWithTag("orbit_8d_switch").assertExists().performClick()
+            composeRule.onNodeWithTag("orbit_8d_speed_slider").assertExists()
+            composeRule.onNodeWithTag("speakers_8d_ring").assertExists()
             composeRule.onNodeWithTag("speaker_node_0").assertExists().performClick()
             composeRule.onNodeWithTag("speakers_reset_button").assertExists().performClick()
             composeRule.onNodeWithTag("eq_band_mode_toggle").performScrollTo().assertExists()
@@ -426,7 +455,7 @@ class ExampleRobolectricTest {
                 }
             }
 
-            // Verify pinch-to-zoom shows zoom scale HUD & pill, and auto-hides after work finishes
+            // Verify pinch-to-zoom shows zoom scale HUD & pill, and vertical swipe STILL adjusts brightness/volume while zoomed
             composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
                 pinch(
                     start0 = Offset(centerX - 40f, centerY),
@@ -438,10 +467,32 @@ class ExampleRobolectricTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("zoom_scale_hud").assertExists()
+
+            // Wait for zoom HUD to hide, then swipe vertically on right side while STILL zoomed in -> volume HUD
             composeRule.mainClock.advanceTimeBy(1300L)
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("zoom_scale_hud").assertDoesNotExist()
-            composeRule.mainClock.advanceTimeBy(1600L)
+            composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
+                swipe(
+                    start = Offset(width * 0.85f, height * 0.62f),
+                    end = Offset(width * 0.85f, height * 0.28f),
+                    durationMillis = 160L
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("gesture_hud_pill").assertExists()
+            composeRule.mainClock.advanceTimeBy(900L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
+                swipe(
+                    start = Offset(width * 0.15f, height * 0.62f),
+                    end = Offset(width * 0.15f, height * 0.28f),
+                    durationMillis = 160L
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("gesture_hud_pill").assertExists()
+            composeRule.mainClock.advanceTimeBy(2600L)
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("zoom_reset_pill").assertDoesNotExist()
 
@@ -548,6 +599,15 @@ class ExampleRobolectricTest {
                 ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
                 composeRule.activity.requestedOrientation
             )
+
+            // Back from PlayerScreen to LibraryScreen -> verify Quick Play bar returns straight to player
+            ensureControlVisible("player_back_button")
+            composeRule.onNodeWithTag("player_back_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("quick_play_bar").assertExists()
+            composeRule.onNodeWithTag("quick_play_button").assertExists().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("video_gesture_surface").assertExists()
 
             // Verify DownloadManager & scheme-routing playback DataSource initialize cleanly
             val dm = AuraDownloadUtil.getDownloadManager(app)

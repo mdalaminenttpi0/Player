@@ -167,6 +167,9 @@ fun PlayerOverlayDrawerHost(
     onReverbChange: (ReverbRoomMode) -> Unit,
     onResetEqFlat: () -> Unit,
     onSaveCustomEqPreset: (String) -> Unit,
+    onOrbit8dToggle: (Boolean) -> Unit = {},
+    onOrbit8dSpeedChange: (Float) -> Unit = {},
+    live8dAzimuthDeg: Float = spatialAudioState.spatialAzimuthDeg,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -296,7 +299,7 @@ fun PlayerOverlayDrawerHost(
                 onClear = onClearAb
             )
             PlayerDrawerRoute.EQUALIZER_3D -> Column(modifier = Modifier.fillMaxSize()) {
-                DrawerHeader(title = "3D Speakers & 16-Band EQ", onBack = onClose)
+                DrawerHeader(title = "8D Speaker Control & 16-Band EQ", onBack = onClose)
                 SpatialAudioEqStudioContent(
                     audioState = spatialAudioState,
                     spectrum = spectrum,
@@ -314,6 +317,9 @@ fun PlayerOverlayDrawerHost(
                     onReverbChange = onReverbChange,
                     onResetFlat = onResetEqFlat,
                     onSaveCustomPreset = onSaveCustomEqPreset,
+                    onOrbit8dToggle = onOrbit8dToggle,
+                    onOrbit8dSpeedChange = onOrbit8dSpeedChange,
+                    liveAzimuthDeg = live8dAzimuthDeg,
                     onDone = onClose
                 )
             }
