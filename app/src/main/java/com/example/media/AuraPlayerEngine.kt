@@ -152,7 +152,18 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         videoMode: DecoderMode,
         audioMode: DecoderMode
     ): ExoPlayer {
-        val renderersFactory = object : DefaultRenderersFactory(app) {
+        val videoExtMode = when (videoMode) {
+            DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        }
+        val audioExtMode = when (audioMode) {
+            DecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            DecoderMode.SOFTWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        }
+
+        val renderersFactory = object : io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(app) {
             override fun buildAudioSink(
                 context: android.content.Context,
                 enableFloatOutput: Boolean,
@@ -163,6 +174,50 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
                     .setAudioProcessors(arrayOf(app.spectrumAnalyzerProcessor))
                     .build()
             }
+
+            override fun buildVideoRenderers(
+                context: android.content.Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long,
+                out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>
+            ) {
+                super.buildVideoRenderers(
+                    context,
+                    videoExtMode,
+                    mediaCodecSelector,
+                    enableDecoderFallback,
+                    eventHandler,
+                    eventListener,
+                    allowedVideoJoiningTimeMs,
+                    out
+                )
+            }
+
+            override fun buildAudioRenderers(
+                context: android.content.Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+                out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>
+            ) {
+                super.buildAudioRenderers(
+                    context,
+                    audioExtMode,
+                    mediaCodecSelector,
+                    enableDecoderFallback,
+                    audioSink,
+                    eventHandler,
+                    eventListener,
+                    out
+                )
+            }
         }.apply {
             setExtensionRendererMode(
                 if (videoMode == DecoderMode.SOFTWARE || audioMode == DecoderMode.SOFTWARE) {
@@ -172,7 +227,11 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
                 }
             )
             setEnableDecoderFallback(true)
+            setEnableAudioFloatOutput(true)
             setAllowedVideoJoiningTimeMs(5_000L)
+            forceEnableMediaCodecAsynchronousQueueing()
+            experimentalSetEnableMediaCodecVideoRendererPrewarming(true)
+            experimentalSetParseAv1SampleDependencies(true)
             setMediaCodecSelector(AuraMediaCodecSelector(videoMode, audioMode))
         }
 
@@ -195,18 +254,19 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
             .setBufferDurationsMs(
-                8_000,   // minBufferMs
-                30_000,  // maxBufferMs
-                800,     // bufferForPlaybackMs (fast playback start)
-                1_500    // bufferForPlaybackAfterRebufferMs
+                4_000,   // minBufferMs (fast MKV/8K ramp-up)
+                24_000,  // maxBufferMs
+                250,     // bufferForPlaybackMs (near-instant first frame)
+                600      // bufferForPlaybackAfterRebufferMs (fast seek recovery)
             )
-            .setTargetBufferBytes(96 * 1024 * 1024) // 96MB cap prevents 8K OOM / GC stutters
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(5_000, false)
+            .setTargetBufferBytes(128 * 1024 * 1024) // 128MB headroom for 8K streams
+            .setPrioritizeTimeOverSizeThresholds(true) // Never stall 8K start waiting to fill byte quota
+            .setBackBuffer(3_000, true) // Retain keyframe back-buffer for instant rewind
             .build()
 
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(app, extractorsFactory)
             .setDataSourceFactory(AuraDownloadUtil.getPlaybackDataSourceFactory(app))

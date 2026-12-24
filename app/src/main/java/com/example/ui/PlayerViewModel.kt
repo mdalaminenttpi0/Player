@@ -29,7 +29,6 @@ import com.example.Aura3DApplication
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
 import com.example.data.model.AspectRatioMode
-import com.example.data.model.BookmarkEntry
 import com.example.data.model.DecoderMode
 import com.example.data.model.EqPreset
 import com.example.data.model.MediaEntry
@@ -50,8 +49,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,7 +71,6 @@ enum class PlayerDrawerRoute {
     PROPERTIES,
     TIMER,
     AB_REPEAT,
-    BOOKMARKS,
     EQUALIZER_3D
 }
 
@@ -160,14 +156,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val bookmarksFlow: StateFlow<List<BookmarkEntry>> = _uiState
-        .flatMapLatest { state ->
-            val mediaId = state.currentMedia?.id
-            if (mediaId != null) mediaRepository.observeBookmarks(mediaId) else flowOf(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _playerFlow = MutableStateFlow<Player?>(null)
     val playerFlow: StateFlow<Player?> = _playerFlow.asStateFlow()
@@ -941,20 +929,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _playerFlow.value?.pause()
             showToast("Sleep timer finished")
         }
-    }
-
-    fun addBookmarkAtCurrentPosition(customLabel: String = "") {
-        val media = _uiState.value.currentMedia ?: return
-        val pos = _playerFlow.value?.currentPosition ?: 0L
-        val label = customLabel.ifBlank { "Scene @ ${formatTime(pos)}" }
-        viewModelScope.launch {
-            mediaRepository.addBookmark(media.id, pos, label)
-            showToast("Bookmark saved at ${formatTime(pos)}")
-        }
-    }
-
-    fun deleteBookmark(id: Long) {
-        viewModelScope.launch { mediaRepository.deleteBookmark(id) }
     }
 
     fun setVisualEnhancerPreset(preset: VisualEnhancerPreset) {

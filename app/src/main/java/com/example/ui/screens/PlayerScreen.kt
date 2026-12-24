@@ -69,7 +69,6 @@ import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
@@ -150,7 +149,6 @@ import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DecoderMode
-import com.example.data.model.DownloadStatus
 import com.example.data.model.MediaType
 import com.example.data.model.PlayerPreferences
 import com.example.data.model.StatusOverlayPosition
@@ -205,7 +203,6 @@ fun PlayerScreen(
     val spectrum by viewModel.spectrumFlow.collectAsStateWithLifecycle()
     val spatialState by viewModel.spatialAudioState.collectAsStateWithLifecycle()
     val queue by viewModel.libraryFlow.collectAsStateWithLifecycle()
-    val bookmarks by viewModel.bookmarksFlow.collectAsStateWithLifecycle()
     val eqPresets by viewModel.eqPresetsFlow.collectAsStateWithLifecycle()
     val player by viewModel.playerFlow.collectAsStateWithLifecycle()
 
@@ -446,15 +443,6 @@ fun PlayerScreen(
                 onOpenQueue = { viewModel.openDrawer(PlayerDrawerRoute.QUEUE) },
                 onOpenEq = { viewModel.openDrawer(PlayerDrawerRoute.EQUALIZER_3D) },
                 onSelectVisualizerTheme = { viewModel.setVisualizerTheme(it) },
-                onToggleDownload = {
-                    uiState.currentMedia?.let { media ->
-                        if (media.downloadStatus == DownloadStatus.COMPLETED) {
-                            viewModel.removeOfflineDownload(media)
-                        } else {
-                            viewModel.startOfflineDownload(media)
-                        }
-                    }
-                },
                 onSeekTo = { viewModel.seekTo(it) },
                 onToggleMute = { viewModel.toggleMute() },
                 onPrevious = { viewModel.previousTrack() },
@@ -768,7 +756,6 @@ fun PlayerScreen(
                     uiState = uiState,
                     preferences = preferences,
                     queue = queue,
-                    bookmarks = bookmarks,
                     spatialAudioState = spatialState,
                     spectrum = spectrum,
                     eqPresets = eqPresets,
@@ -789,9 +776,6 @@ fun PlayerScreen(
                     },
                     onOpenAudioOutputPicker = onOpenAudioOutputPicker,
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
-                    onAddBookmark = { viewModel.addBookmarkAtCurrentPosition() },
-                    onSeekTo = { viewModel.seekTo(it) },
-                    onDeleteBookmark = { viewModel.deleteBookmark(it) },
                     onSetAbA = { viewModel.setAbPointA() },
                     onSetAbB = { viewModel.setAbPointB() },
                     onClearAb = { viewModel.clearAbRepeat() },
@@ -856,7 +840,6 @@ fun PlayerScreen(
                         uiState = uiState,
                         preferences = preferences,
                         queue = queue,
-                        bookmarks = bookmarks,
                         spatialAudioState = spatialState,
                         spectrum = spectrum,
                         eqPresets = eqPresets,
@@ -877,9 +860,6 @@ fun PlayerScreen(
                         },
                         onOpenAudioOutputPicker = onOpenAudioOutputPicker,
                         onToggleFavorite = { viewModel.toggleFavorite(it) },
-                        onAddBookmark = { viewModel.addBookmarkAtCurrentPosition() },
-                        onSeekTo = { viewModel.seekTo(it) },
-                        onDeleteBookmark = { viewModel.deleteBookmark(it) },
                         onSetAbA = { viewModel.setAbPointA() },
                         onSetAbB = { viewModel.setAbPointB() },
                         onClearAb = { viewModel.clearAbRepeat() },
@@ -1570,7 +1550,6 @@ private fun AudioTurntableVisualizerView(
     onOpenQueue: () -> Unit,
     onOpenEq: () -> Unit,
     onSelectVisualizerTheme: (VisualizerTheme) -> Unit,
-    onToggleDownload: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onToggleMute: () -> Unit,
     onPrevious: () -> Unit,
@@ -1705,21 +1684,6 @@ private fun AudioTurntableVisualizerView(
                     modifier = Modifier.heightIn(min = 48.dp).testTag("back_to_video_button")
                 ) {
                     Text("Back to Video")
-                }
-            } else if (media != null) {
-                val isDownloaded = media.downloadStatus == DownloadStatus.COMPLETED
-                OutlinedButton(
-                    onClick = onToggleDownload,
-                    shape = RoundedCornerShape(28.dp),
-                    border = BorderStroke(1.dp, if (isDownloaded) SpatialCyan else EmeraldPrimary),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (isDownloaded) SpatialCyan else EmeraldPrimary
-                    ),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isDownloaded) "Offline Ready" else "Save Offline")
                 }
             }
         }

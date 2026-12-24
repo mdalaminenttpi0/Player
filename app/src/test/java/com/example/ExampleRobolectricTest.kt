@@ -285,8 +285,13 @@ class ExampleRobolectricTest {
             )
 
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("skip_intro_button").assertExists()
-            composeRule.onNodeWithTag("skip_intro_button").performClick()
+            composeRule.onNodeWithTag("skip_intro_button").assertDoesNotExist()
+            composeRule.mainClock.advanceTimeBy(9_500L)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("library_settings_button")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.waitForIdle()
 
             // Verify Main Screen shows ONLY Folders, Video/Audio pages switcher, and Settings icon
@@ -331,6 +336,8 @@ class ExampleRobolectricTest {
             assertEquals("stream_audio_soundhelix_1", audioPlayer?.currentMediaItem?.mediaId)
             assertTrue("Audio playWhenReady must be true", audioPlayer?.playWhenReady == true)
             composeRule.onNodeWithTag("audio_play_pause_button").assertExists()
+            composeRule.onNodeWithText("Save Offline").assertDoesNotExist()
+            composeRule.onNodeWithText("Offline Ready").assertDoesNotExist()
             composeRule.onNodeWithTag("audio_mode_back_button").performClick()
             composeRule.waitForIdle()
 
@@ -496,19 +503,15 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("drawer_back_button").performClick()
             composeRule.waitForIdle()
 
-            // Verify More Options -> A-B Repeat, Bookmarks, Sleep Timer
+            // Verify More Options -> A-B Repeat, Sleep Timer (and no Bookmarks)
             ensureControlVisible("player_more_button")
             composeRule.onNodeWithTag("player_more_button").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("more_option_bookmarks").assertDoesNotExist()
             composeRule.onNodeWithTag("more_option_ab_repeat").performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Set Point A").performClick()
             composeRule.onNodeWithText("Clear AB Loop").performClick()
-            composeRule.onNodeWithTag("drawer_back_button").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("more_option_bookmarks").performScrollTo().performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithText("Bookmark Current Timestamp").performClick()
             composeRule.onNodeWithTag("drawer_back_button").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("more_option_timer").performScrollTo().performClick()

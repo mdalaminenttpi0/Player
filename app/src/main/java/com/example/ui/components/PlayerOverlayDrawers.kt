@@ -34,8 +34,6 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
@@ -93,7 +91,6 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
 import com.example.data.model.AspectRatioMode
-import com.example.data.model.BookmarkEntry
 import com.example.data.model.DecoderMode
 import com.example.data.model.EqPreset
 import com.example.data.model.MediaEntry
@@ -125,7 +122,6 @@ fun PlayerOverlayDrawerHost(
     uiState: PlayerUiState,
     preferences: PlayerPreferences,
     queue: List<MediaEntry>,
-    bookmarks: List<BookmarkEntry>,
     spatialAudioState: SpatialAudioState,
     spectrum: AudioSpectrumSnapshot,
     eqPresets: List<EqPreset>,
@@ -143,9 +139,6 @@ fun PlayerOverlayDrawerHost(
     onEnterPip: () -> Unit,
     onOpenAudioOutputPicker: () -> Unit,
     onToggleFavorite: (MediaEntry) -> Unit,
-    onAddBookmark: () -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onDeleteBookmark: (Long) -> Unit,
     onSetAbA: () -> Unit,
     onSetAbB: () -> Unit,
     onClearAb: () -> Unit,
@@ -207,7 +200,6 @@ fun PlayerOverlayDrawerHost(
                 onPopUpPlay = onEnterPip,
                 onCast = onOpenAudioOutputPicker,
                 onDeleteCurrent = { uiState.currentMedia?.let(onRemoveFromQueue) },
-                onAddBookmark = onAddBookmark,
                 onToggleFavorite = { uiState.currentMedia?.let(onToggleFavorite) },
                 onRepeatModeChange = onRepeatModeChange
             )
@@ -302,13 +294,6 @@ fun PlayerOverlayDrawerHost(
                 onSetA = onSetAbA,
                 onSetB = onSetAbB,
                 onClear = onClearAb
-            )
-            PlayerDrawerRoute.BOOKMARKS -> BookmarksDrawer(
-                bookmarks = bookmarks,
-                onBack = { onNavigateDrawer(PlayerDrawerRoute.MORE_OPTIONS) },
-                onAddBookmark = onAddBookmark,
-                onJump = onSeekTo,
-                onDelete = onDeleteBookmark
             )
             PlayerDrawerRoute.EQUALIZER_3D -> Column(modifier = Modifier.fillMaxSize()) {
                 DrawerHeader(title = "3D Speakers & 16-Band EQ", onBack = onClose)
@@ -545,7 +530,6 @@ private fun MoreOptionsDrawer(
     onPopUpPlay: () -> Unit,
     onCast: () -> Unit,
     onDeleteCurrent: () -> Unit,
-    onAddBookmark: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRepeatModeChange: (RepeatModeOption) -> Unit
 ) {
@@ -561,7 +545,6 @@ private fun MoreOptionsDrawer(
             QuickActionGridItem("Pop-up Play", Icons.Rounded.PictureInPictureAlt, tag = "more_option_pip", onClick = onPopUpPlay),
             QuickActionGridItem("Audio Output", Icons.Rounded.Cast, tag = "more_option_cast", onClick = onCast),
             QuickActionGridItem("Remove", Icons.Rounded.DeleteOutline, tag = "more_option_remove", onClick = onDeleteCurrent),
-            QuickActionGridItem("Bookmarks", Icons.Rounded.Bookmarks, tag = "more_option_bookmarks") { onNavigate(PlayerDrawerRoute.BOOKMARKS) },
             QuickActionGridItem(
                 if (isFav) "Favorited" else "Favorites",
                 if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -670,18 +653,6 @@ private fun MoreOptionsDrawer(
                     }
                 }
             }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = {
-                onAddBookmark()
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Save Bookmark at ${formatTime(uiState.currentPositionMs)}")
         }
         }
     }
@@ -2005,58 +1976,6 @@ private fun AbRepeatDrawer(
         ) {
             Text("Clear AB Loop")
         }
-        }
-    }
-}
-
-@Composable
-private fun BookmarksDrawer(
-    bookmarks: List<BookmarkEntry>,
-    onBack: () -> Unit,
-    onAddBookmark: () -> Unit,
-    onJump: (Long) -> Unit,
-    onDelete: (Long) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        DrawerHeader(title = "Scene Bookmarks", onBack = onBack)
-        Button(
-            onClick = onAddBookmark,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBlack)
-        ) {
-            Icon(Icons.Rounded.BookmarkAdd, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Bookmark Current Timestamp")
-        }
-        Spacer(Modifier.height(10.dp))
-        if (bookmarks.isEmpty()) {
-            Text("No bookmarks saved for this media yet.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(bookmarks, key = { it.id }) { bm ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ObsidianCard,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onJump(bm.timestampMs) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(bm.label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                                Text(formatTime(bm.timestampMs), style = MaterialTheme.typography.labelMedium, color = EmeraldBright)
-                            }
-                            IconButton(onClick = { onDelete(bm.id) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bookmark", tint = TextSecondary)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

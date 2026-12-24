@@ -135,6 +135,7 @@ dependencies {
   implementation(libs.androidx.media3.database)
   implementation(libs.androidx.media3.common.ktx)
   implementation(libs.androidx.media3.effect)
+  implementation(libs.nextlib.media3ext)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

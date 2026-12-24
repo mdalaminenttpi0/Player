@@ -40,11 +40,11 @@ class MediaRepository(
     companion object {
         private val VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v", "ts", "flv", "wmv",
-            "mpeg", "mpg", "m2ts", "mts", "vob"
+            "mpeg", "mpg", "m2ts", "mts", "vob", "divx", "asf", "ogv", "rm", "rmvb", "f4v"
         )
         private val AUDIO_EXTENSIONS = setOf(
-            "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "alac", "aiff",
-            "amr", "3ga", "ac3", "eac3", "dts"
+            "mp3", "mp2", "flac", "wav", "aac", "m4a", "mka", "ogg", "oga", "opus",
+            "wma", "alac", "aiff", "amr", "3ga", "ac3", "eac3", "dts", "thd", "mlp", "ape", "wv"
         )
         private const val MAX_SCAN_ITEMS = 2500
         private const val MAX_SCAN_DEPTH = 8

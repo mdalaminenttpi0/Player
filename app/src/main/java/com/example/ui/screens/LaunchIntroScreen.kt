@@ -140,25 +140,5 @@ fun LaunchIntroScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
-
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color(0x66000000),
-            border = BorderStroke(1.dp, GlassBorder),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(18.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .clickable { completeOnce() }
-                .testTag("skip_intro_button")
-        ) {
-            Text(
-                text = "Skip",
-                style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-        }
     }
 }
