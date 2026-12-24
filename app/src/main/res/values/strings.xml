@@ -35,4 +35,5 @@
     <string name="page_audio">Audio</string>
     <string name="empty_video_page">No video folders found yet</string>
     <string name="empty_audio_page">No audio folders found yet</string>
+    <string name="cd_quick_play">Quick Play: %1$s</string>
 </resources>

@@ -25,6 +25,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import com.example.Aura3DApplication
 import com.example.audio.AudioSpectrumSnapshot
 import com.example.audio.SpatialAudioState
@@ -166,6 +167,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepTimerJob: Job? = null
     private var enrichMetadataJob: Job? = null
     private var preBoostSpeed: Float = 1.0f
+    private var autoSwFallbackMediaKey: String? = null
+    private var autoSwFallbackBothKey: String? = null
+    private var lastPlaybackErrorWasDecoder: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -248,6 +252,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         refreshTracksAndMetadata(player)
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    lastPlaybackErrorWasDecoder = false
+                }
                 _uiState.value = _uiState.value.copy(
                     isPlaying = isPlaying,
                     playbackErrorMessage = if (isPlaying) null else _uiState.value.playbackErrorMessage
@@ -255,6 +262,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    lastPlaybackErrorWasDecoder = false
+                }
                 _uiState.value = _uiState.value.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
                     durationMs = player.duration.coerceAtLeast(0L),
@@ -267,6 +277,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val id = mediaItem?.mediaId
+                if (id != null && id != autoSwFallbackMediaKey) {
+                    autoSwFallbackMediaKey = null
+                    autoSwFallbackBothKey = null
+                    lastPlaybackErrorWasDecoder = false
+                }
                 val entry = libraryFlow.value.firstOrNull { it.id == id }
                 if (entry != null) {
                     val keepAudioMode = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
@@ -309,27 +324,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
             override fun onPlayerError(error: PlaybackException) {
                 _uiState.value = _uiState.value.copy(isBuffering = false, isPlaying = false)
-                if (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED) {
-                    val cfg = _uiState.value.enhancerConfig
-                    if (cfg.hasMemc || cfg.hasSpatialEnhancement) {
-                        applyVisualEnhancerConfig(VisualEnhancerConfig(), persist = false)
-                        player.prepare()
-                        player.play()
-                        showToast("Bypassed GPU video effect for device compatibility")
+                val cfg = _uiState.value.enhancerConfig
+                if ((error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED) &&
+                    (cfg.hasMemc || cfg.hasSpatialEnhancement)
+                ) {
+                    applyVisualEnhancerConfig(VisualEnhancerConfig(), persist = false)
+                    player.prepare()
+                    player.play()
+                    showToast("Bypassed GPU video effect for device compatibility")
+                    return
+                }
+
+                val isDecoderErr = isDecoderOrRendererError(error)
+                lastPlaybackErrorWasDecoder = isDecoderErr
+                if (isDecoderErr) {
+                    val activeVideo = app.playerEngine.activeVideoMode
+                    val activeAudio = app.playerEngine.activeAudioMode
+                    val audioOnlyErr = isAudioRendererError(error)
+                    val targetVideo = if (audioOnlyErr) activeVideo else DecoderMode.SOFTWARE
+                    val targetAudio = if (audioOnlyErr) DecoderMode.SOFTWARE else activeAudio
+                    val currentMediaKey = _uiState.value.currentMedia?.id
+                        ?: player.currentMediaItem?.mediaId
+                        ?: "__active__"
+
+                    if ((targetVideo != activeVideo || targetAudio != activeAudio) &&
+                        autoSwFallbackMediaKey != currentMediaKey
+                    ) {
+                        autoSwFallbackMediaKey = currentMediaKey
+                        setDecoders(targetVideo, targetAudio, forcePlay = true)
+                        showToast("Switched to SW Decoder for stream compatibility")
                         return
                     }
-                }
-                val isDecoderFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
-                if (isDecoderFailure) {
-                    val prefs = preferencesFlow.value
-                    if (prefs.decoderMode != DecoderMode.SOFTWARE || prefs.audioDecoderMode != DecoderMode.SOFTWARE) {
-                        setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE)
+                    if ((activeVideo != DecoderMode.SOFTWARE || activeAudio != DecoderMode.SOFTWARE) &&
+                        autoSwFallbackBothKey != currentMediaKey
+                    ) {
+                        autoSwFallbackBothKey = currentMediaKey
+                        setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE, forcePlay = true)
                         showToast("Switched to SW Decoder for stream compatibility")
                         return
                     }
                 }
+
                 var cause: Throwable? = error.cause
                 var httpCode: Int? = null
                 while (cause != null) {
@@ -506,6 +542,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         forceAudioMode: Boolean = false,
         preserveUiControls: Boolean = false
     ) {
+        autoSwFallbackMediaKey = null
+        autoSwFallbackBothKey = null
+        lastPlaybackErrorWasDecoder = false
         val activePlayer = app.playerEngine.ensurePlayer()
         bindDirectPlayer(activePlayer)
         ensurePlaybackServiceStarted()
@@ -575,6 +614,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun retryPlayback() {
         val player = _playerFlow.value
         val current = _uiState.value.currentMedia
+        val wasDecoderError = lastPlaybackErrorWasDecoder
+        autoSwFallbackMediaKey = null
+        autoSwFallbackBothKey = null
+        lastPlaybackErrorWasDecoder = false
         _uiState.value = _uiState.value.copy(playbackErrorMessage = null, isBuffering = true)
         if (player == null || player.mediaItemCount == 0) {
             if (current != null) {
@@ -583,6 +626,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         ensurePlaybackServiceStarted()
+        if (wasDecoderError && (app.playerEngine.activeVideoMode != DecoderMode.SOFTWARE ||
+                app.playerEngine.activeAudioMode != DecoderMode.SOFTWARE)
+        ) {
+            setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE, forcePlay = true)
+            return
+        }
         player.playWhenReady = true
         player.prepare()
         player.play()
@@ -818,13 +867,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setDecoders(videoMode: DecoderMode, audioMode: DecoderMode) {
+    fun setDecoders(videoMode: DecoderMode, audioMode: DecoderMode, forcePlay: Boolean = false) {
+        _uiState.value = _uiState.value.copy(playbackErrorMessage = null)
         viewModelScope.launch {
             preferencesRepository.update {
                 it.copy(decoderMode = videoMode, audioDecoderMode = audioMode)
             }
         }
-        app.playerEngine.rebuildDecoders(videoMode, audioMode)
+        app.playerEngine.rebuildDecoders(videoMode, audioMode, forcePlay = forcePlay)
         showToast("Video: ${videoMode.shortTag} • Audio: ${audioMode.shortTag}")
     }
 
@@ -1232,6 +1282,61 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         attachedListener = null
         attachedPlayer = null
         super.onCleared()
+    }
+
+    companion object {
+        internal fun isDecoderOrRendererError(error: PlaybackException): Boolean {
+            if (error is ExoPlaybackException && error.type == ExoPlaybackException.TYPE_RENDERER) {
+                return true
+            }
+            return when (error.errorCode) {
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+                PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED,
+                PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED -> true
+                else -> {
+                    val text = buildString {
+                        append(error.message ?: "")
+                        var c = error.cause
+                        var depth = 0
+                        while (c != null && depth < 5) {
+                            append(' ').append(c::class.java.simpleName).append(' ').append(c.message ?: "")
+                            c = c.cause
+                            depth++
+                        }
+                    }
+                    text.contains("MediaCodec", ignoreCase = true) ||
+                        text.contains("Decoder", ignoreCase = true) ||
+                        text.contains("AudioTrack", ignoreCase = true) ||
+                        text.contains("Renderer error", ignoreCase = true)
+                }
+            }
+        }
+
+        internal fun isAudioRendererError(error: PlaybackException): Boolean {
+            if (error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED
+            ) {
+                return true
+            }
+            val exo = error as? ExoPlaybackException
+            if (exo != null && exo.type == ExoPlaybackException.TYPE_RENDERER) {
+                val rendererName = exo.rendererName ?: ""
+                if (rendererName.contains("Audio", ignoreCase = true)) return true
+                if (rendererName.contains("Video", ignoreCase = true)) return false
+            }
+            val msg = error.message ?: ""
+            return msg.contains("AudioRenderer", ignoreCase = true) ||
+                msg.contains("AudioTrack", ignoreCase = true)
+        }
     }
 }
 

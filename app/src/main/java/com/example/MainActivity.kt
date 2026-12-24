@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,9 +44,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.media.AuraPlaybackService
 import com.example.ui.PlayerViewModel
+import com.example.ui.components.QuickPlayFloatingButton
 import com.example.ui.components.SpatialAudioEqStudioContent
 import com.example.ui.screens.LaunchIntroScreen
 import com.example.ui.screens.LibraryScreen
@@ -175,94 +178,118 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = RouteSplash,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    composable<RouteSplash> {
-                        LaunchIntroScreen(
-                            onFinished = {
-                                if (navController.currentDestination?.hasRoute<RouteSplash>() == true) {
-                                    navController.navigate(RouteLibrary) {
-                                        popUpTo<RouteSplash> { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                    if (openPlayerRequests.value > 0) {
-                                        navController.navigate(RoutePlayer) { launchSingleTop = true }
-                                    }
-                                }
-                            }
-                        )
-                    }
+                val uiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentDestination = navBackStackEntry?.destination
+                val showQuickPlay = uiState.currentMedia != null &&
+                    currentDestination?.hasRoute<RouteSplash>() != true &&
+                    currentDestination?.hasRoute<RoutePlayer>() != true
 
-                    composable<RouteLibrary> {
-                        LaunchedEffect(Unit) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    this@MainActivity,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (!granted) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = RouteSplash,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        composable<RouteSplash> {
+                            LaunchIntroScreen(
+                                onFinished = {
+                                    if (navController.currentDestination?.hasRoute<RouteSplash>() == true) {
+                                        navController.navigate(RouteLibrary) {
+                                            popUpTo<RouteSplash> { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                        if (openPlayerRequests.value > 0) {
+                                            navController.navigate(RoutePlayer) { launchSingleTop = true }
+                                        }
+                                    }
                                 }
-                            }
+                            )
                         }
-                        LibraryScreen(
-                            viewModel = playerViewModel,
-                            onOpenPlayer = {
-                                navController.navigate(RoutePlayer) { launchSingleTop = true }
-                            },
-                            onOpenSettings = {
-                                navController.navigate(RouteSettings) { launchSingleTop = true }
-                            },
-                            onGrantStorageFolder = {
-                                launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
+
+                        composable<RouteLibrary> {
+                            LaunchedEffect(Unit) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        this@MainActivity,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
                             }
-                        )
+                            LibraryScreen(
+                                viewModel = playerViewModel,
+                                onOpenPlayer = {
+                                    navController.navigate(RoutePlayer) { launchSingleTop = true }
+                                },
+                                onOpenSettings = {
+                                    navController.navigate(RouteSettings) { launchSingleTop = true }
+                                },
+                                onGrantStorageFolder = {
+                                    launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
+                                }
+                            )
+                        }
+
+                        composable<RouteSettings> {
+                            SettingsScreen(
+                                viewModel = playerViewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenSpatialStudio = {
+                                    navController.navigate(RouteSpatialStudio) { launchSingleTop = true }
+                                },
+                                onOpenPlayer = {
+                                    navController.navigate(RoutePlayer) { launchSingleTop = true }
+                                },
+                                onPickVisualVideo = {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                },
+                                onOpenLocalDocument = {
+                                    openMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                                },
+                                onGrantStorageFolder = {
+                                    launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
+                                }
+                            )
+                        }
+
+                        composable<RoutePlayer> {
+                            PlayerScreen(
+                                viewModel = playerViewModel,
+                                onNavigateBack = { navController.popBackStack() },
+                                onOpenSubtitlePicker = {
+                                    subtitlePickerLauncher.launch(arrayOf("text/*", "application/x-subrip", "*/*"))
+                                },
+                                onEnterPip = { enterPipIfSupported(playerViewModel) },
+                                onOpenAudioOutputPicker = { openSystemAudioOutputPanel() }
+                            )
+                        }
+
+                        composable<RouteSpatialStudio> {
+                            SpatialStudioFullScreen(
+                                viewModel = playerViewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
                     }
 
-                    composable<RouteSettings> {
-                        SettingsScreen(
-                            viewModel = playerViewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenSpatialStudio = {
-                                navController.navigate(RouteSpatialStudio) { launchSingleTop = true }
-                            },
-                            onOpenPlayer = {
-                                navController.navigate(RoutePlayer) { launchSingleTop = true }
-                            },
-                            onPickVisualVideo = {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
-                            onOpenLocalDocument = {
-                                openMediaLauncher.launch(arrayOf("video/*", "audio/*"))
-                            },
-                            onGrantStorageFolder = {
-                                launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
-                            }
-                        )
-                    }
-
-                    composable<RoutePlayer> {
-                        PlayerScreen(
-                            viewModel = playerViewModel,
-                            onNavigateBack = { navController.popBackStack() },
-                            onOpenSubtitlePicker = {
-                                subtitlePickerLauncher.launch(arrayOf("text/*", "application/x-subrip", "*/*"))
-                            },
-                            onEnterPip = { enterPipIfSupported(playerViewModel) },
-                            onOpenAudioOutputPicker = { openSystemAudioOutputPanel() }
-                        )
-                    }
-
-                    composable<RouteSpatialStudio> {
-                        SpatialStudioFullScreen(
-                            viewModel = playerViewModel,
-                            onBack = { navController.popBackStack() }
-                        )
+                    if (showQuickPlay) {
+                        uiState.currentMedia?.let { activeMedia ->
+                            QuickPlayFloatingButton(
+                                entry = activeMedia,
+                                isPlaying = uiState.isPlaying,
+                                onQuickPlay = {
+                                    if (!uiState.isPlaying) {
+                                        playerViewModel.togglePlayPause()
+                                    }
+                                    navController.navigate(RoutePlayer) { launchSingleTop = true }
+                                }
+                            )
+                        }
                     }
                 }
             }

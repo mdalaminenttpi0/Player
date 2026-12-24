@@ -148,7 +148,7 @@ class ExampleRobolectricTest {
         spatialEngine.resetSpeakers()
         assertFalse("Reset speakers must reset Auto-Orbit", spatialEngine.state.value.orbit8dEnabled)
 
-        // Verify DecoderMode + AuraMediaCodecSelector helpers
+        // Verify DecoderMode + AuraMediaCodecSelector helpers + MediaCodecVideoRenderer fallback classifiers
         assertEquals(DecoderMode.HW_PLUS, PlayerPreferences().decoderMode)
         assertEquals(DecoderMode.HW_PLUS, PlayerPreferences().audioDecoderMode)
         assertTrue(AuraMediaCodecSelector.isSoftwareCodecName("c2.android.aac.decoder"))
@@ -156,6 +156,46 @@ class ExampleRobolectricTest {
         assertFalse(AuraMediaCodecSelector.isSoftwareCodecName("c2.qti.avc.decoder"))
         assertTrue(AuraMediaCodecSelector.formatDecoderDisplay("c2.android.mp3.decoder").contains("(SW)"))
         assertTrue(AuraMediaCodecSelector.formatDecoderDisplay("c2.qti.hevc.decoder").contains("(HW)"))
+
+        val videoRendererErr = androidx.media3.exoplayer.ExoPlaybackException.createForRenderer(
+            RuntimeException("MediaCodecVideoDecoderException"),
+            "MediaCodecVideoRenderer",
+            0,
+            androidx.media3.common.Format.Builder()
+                .setSampleMimeType(androidx.media3.common.MimeTypes.VIDEO_H264)
+                .setContainerMimeType(androidx.media3.common.MimeTypes.VIDEO_MATROSKA)
+                .setWidth(1920)
+                .setHeight(1080)
+                .build(),
+            C.FORMAT_HANDLED,
+            false,
+            androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        )
+        assertTrue(
+            "MediaCodecVideoRenderer error must trigger decoder fallback",
+            com.example.ui.PlayerViewModel.isDecoderOrRendererError(videoRendererErr)
+        )
+        assertFalse(
+            "MediaCodecVideoRenderer error must NOT be treated as audio-only",
+            com.example.ui.PlayerViewModel.isAudioRendererError(videoRendererErr)
+        )
+        val audioRendererErr = androidx.media3.exoplayer.ExoPlaybackException.createForRenderer(
+            RuntimeException("AudioTrack init failed"),
+            "MediaCodecAudioRenderer",
+            1,
+            null,
+            C.FORMAT_HANDLED,
+            false,
+            androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+        )
+        assertTrue(com.example.ui.PlayerViewModel.isDecoderOrRendererError(audioRendererErr))
+        assertTrue(com.example.ui.PlayerViewModel.isAudioRendererError(audioRendererErr))
+        val networkErr = androidx.media3.common.PlaybackException(
+            "Network down",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        )
+        assertFalse(com.example.ui.PlayerViewModel.isDecoderOrRendererError(networkErr))
 
         // Verify Visual Enhancer presets & VisualEnhancerConfig activation flags
         val originalCfg = VisualEnhancerConfig(preset = VisualEnhancerPreset.ORIGINAL)
@@ -468,14 +508,14 @@ class ExampleRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("zoom_scale_hud").assertExists()
 
-            // Wait for zoom HUD to hide, then swipe vertically on right side while STILL zoomed in -> volume HUD
+            // Wait for zoom HUD to hide, then swipe vertically with 1 finger anywhere on right/left halves while STILL zoomed in -> volume & brightness HUD
             composeRule.mainClock.advanceTimeBy(1300L)
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("zoom_scale_hud").assertDoesNotExist()
             composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
                 swipe(
-                    start = Offset(width * 0.85f, height * 0.62f),
-                    end = Offset(width * 0.85f, height * 0.28f),
+                    start = Offset(width * 0.58f, height * 0.62f),
+                    end = Offset(width * 0.58f, height * 0.28f),
                     durationMillis = 160L
                 )
             }
@@ -485,8 +525,8 @@ class ExampleRobolectricTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("video_gesture_surface").performTouchInput {
                 swipe(
-                    start = Offset(width * 0.15f, height * 0.62f),
-                    end = Offset(width * 0.15f, height * 0.28f),
+                    start = Offset(width * 0.42f, height * 0.62f),
+                    end = Offset(width * 0.42f, height * 0.28f),
                     durationMillis = 160L
                 )
             }
@@ -600,12 +640,31 @@ class ExampleRobolectricTest {
                 composeRule.activity.requestedOrientation
             )
 
-            // Back from PlayerScreen to LibraryScreen -> verify Quick Play bar returns straight to player
+            // Back from PlayerScreen to LibraryScreen -> verify compact draggable Quick Play icon moves & returns to player
             ensureControlVisible("player_back_button")
             composeRule.onNodeWithTag("player_back_button").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("quick_play_bar").assertExists()
-            composeRule.onNodeWithTag("quick_play_button").assertExists().performClick()
+            composeRule.onNodeWithTag("quick_play_bar").assertDoesNotExist()
+            val quickPlayBefore = composeRule.onNodeWithTag("quick_play_button")
+                .assertExists()
+                .fetchSemanticsNode()
+                .boundsInRoot
+            composeRule.onNodeWithTag("quick_play_button").performTouchInput {
+                swipe(
+                    start = center,
+                    end = Offset(centerX - 180f, centerY - 220f),
+                    durationMillis = 200L
+                )
+            }
+            composeRule.waitForIdle()
+            val quickPlayAfter = composeRule.onNodeWithTag("quick_play_button")
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertTrue(
+                "Quick Play floating icon must be draggable",
+                quickPlayAfter.left < quickPlayBefore.left || quickPlayAfter.top < quickPlayBefore.top
+            )
+            composeRule.onNodeWithTag("quick_play_button").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("video_gesture_surface").assertExists()
 

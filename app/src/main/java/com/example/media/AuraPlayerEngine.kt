@@ -44,8 +44,16 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
 
     private var currentVideoMode: DecoderMode = DecoderMode.HW_PLUS
     private var currentAudioMode: DecoderMode = DecoderMode.HW_PLUS
+    private var lastObservedPrefVideoMode: DecoderMode? = null
+    private var lastObservedPrefAudioMode: DecoderMode? = null
     private var glEffectsAttached: Boolean = false
     private var observersStarted: Boolean = false
+
+    val activeVideoMode: DecoderMode
+        get() = currentVideoMode
+
+    val activeAudioMode: DecoderMode
+        get() = currentAudioMode
 
     private fun startPreferenceObservers() {
         if (observersStarted) return
@@ -58,7 +66,15 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
                         syncVisualEffects(app.visualEnhancerController.current(), it)
                     }
                 }
-                if (prefs.decoderMode != currentVideoMode || prefs.audioDecoderMode != currentAudioMode) {
+                val prefVideoChanged = lastObservedPrefVideoMode == null ||
+                    prefs.decoderMode != lastObservedPrefVideoMode
+                val prefAudioChanged = lastObservedPrefAudioMode == null ||
+                    prefs.audioDecoderMode != lastObservedPrefAudioMode
+                lastObservedPrefVideoMode = prefs.decoderMode
+                lastObservedPrefAudioMode = prefs.audioDecoderMode
+                if ((prefVideoChanged || prefAudioChanged) &&
+                    (prefs.decoderMode != currentVideoMode || prefs.audioDecoderMode != currentAudioMode)
+                ) {
                     rebuildDecoders(prefs.decoderMode, prefs.audioDecoderMode)
                 }
             }
@@ -98,14 +114,18 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         glEffectsAttached = needsGlEffect
     }
 
-    fun rebuildDecoders(videoMode: DecoderMode, audioMode: DecoderMode) {
+    fun rebuildDecoders(
+        videoMode: DecoderMode,
+        audioMode: DecoderMode,
+        forcePlay: Boolean = false
+    ) {
         val oldPlayer = _exoPlayerFlow.value
         if (oldPlayer == null) {
             currentVideoMode = videoMode
             currentAudioMode = audioMode
             return
         }
-        if (videoMode == currentVideoMode && audioMode == currentAudioMode) return
+        if (!forcePlay && videoMode == currentVideoMode && audioMode == currentAudioMode) return
 
         val items = mutableListOf<MediaItem>()
         for (i in 0 until oldPlayer.mediaItemCount) {
@@ -113,7 +133,7 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         }
         val currentIdx = oldPlayer.currentMediaItemIndex.coerceAtLeast(0)
         val currentPos = oldPlayer.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = oldPlayer.playWhenReady
+        val shouldPlay = forcePlay || oldPlayer.playWhenReady
         val params = oldPlayer.playbackParameters
         val repeat = oldPlayer.repeatMode
         val shuffle = oldPlayer.shuffleModeEnabled
@@ -142,9 +162,9 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         if (items.isNotEmpty()) {
             val safeIdx = currentIdx.coerceIn(0, items.lastIndex)
             newPlayer.setMediaItems(items, safeIdx, currentPos)
-            newPlayer.playWhenReady = wasPlaying
+            newPlayer.playWhenReady = shouldPlay
             newPlayer.prepare()
-            if (wasPlaying) {
+            if (shouldPlay) {
                 newPlayer.play()
             }
         }

@@ -470,10 +470,6 @@ fun PlayerScreen(
                     hudInteractionTick++
                     controlsInteractionTick++
                 },
-                onPanDrag = { newPan ->
-                    panOffset = newPan
-                    controlsInteractionTick++
-                },
                 onPinchEnd = {
                     isZoomGestureActive = false
                     hudInteractionTick++
@@ -930,7 +926,6 @@ private fun VideoPlaybackSurfaceLayer(
     pinchScale: Float,
     panOffset: Offset,
     onPinchTransform: (Float, Offset) -> Unit,
-    onPanDrag: (Offset) -> Unit,
     onPinchEnd: () -> Unit,
     onSingleTap: () -> Unit,
     onDoubleTapLeft: () -> Unit,
@@ -963,7 +958,6 @@ private fun VideoPlaybackSurfaceLayer(
     val currentOnLongPressStart by rememberUpdatedState(onLongPressStart)
     val currentOnLongPressEnd by rememberUpdatedState(onLongPressEnd)
     val currentOnPinchTransform by rememberUpdatedState(onPinchTransform)
-    val currentOnPanDrag by rememberUpdatedState(onPanDrag)
     val currentOnPinchEnd by rememberUpdatedState(onPinchEnd)
     val currentOnBrightnessDrag by rememberUpdatedState(onBrightnessDrag)
     val currentOnVolumeDrag by rememberUpdatedState(onVolumeDrag)
@@ -984,9 +978,7 @@ private fun VideoPlaybackSurfaceLayer(
             surfaceWidthPx * 0.5f
         } else 0f
 
-        val isUltraHighRes = maxOf(uiState.videoWidth, uiState.videoHeight) > 4096
-        val useHardwareOverlaySurface = isUltraHighRes &&
-            !enhancerConfig.hasSpatialEnhancement &&
+        val useHardwareOverlaySurface = !enhancerConfig.hasSpatialEnhancement &&
             !uiState.splitCompareEnabled &&
             abs(pinchScale - 1f) < 0.02f
 
@@ -1054,7 +1046,6 @@ private fun VideoPlaybackSurfaceLayer(
 
                         var isTransform = false
                         var isHorizontalDrag: Boolean? = null
-                        var zoomDragMode = 0 // 0=undecided, 1=pan, 2=brightness/volume
                         var dragSlopPassed = false
                         var accumDelta = Offset.Zero
                         var dragAccumY = 0f
@@ -1073,7 +1064,6 @@ private fun VideoPlaybackSurfaceLayer(
                                         currentOnVerticalDragEnd()
                                     }
                                     isHorizontalDrag = null
-                                    zoomDragMode = 0
                                 }
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
@@ -1093,6 +1083,8 @@ private fun VideoPlaybackSurfaceLayer(
                                 currentOnPinchTransform(nextScale, nextPan)
                                 event.changes.forEach { it.consume() }
                             } else if (!isTransform) {
+                                // 1-finger touch never moves/pans or zooms the video surface;
+                                // even while zoomed in, left=brightness, right=volume, horizontal=seek.
                                 val change = pressed.first()
                                 val delta = change.position - change.previousPosition
                                 accumDelta += delta
@@ -1105,63 +1097,27 @@ private fun VideoPlaybackSurfaceLayer(
 
                                 if (dragSlopPassed) {
                                     change.consume()
-                                    if (latestScale > 1.02f) {
-                                        if (zoomDragMode == 0) {
-                                            val isSideVerticalZone =
-                                                firstDown.position.x < size.width * 0.36f ||
-                                                    firstDown.position.x > size.width * 0.64f
-                                            if (isSideVerticalZone && abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
-                                                zoomDragMode = 2
-                                                isHorizontalDrag = false
+                                    if (isHorizontalDrag == null) {
+                                        if (abs(accumDelta.x) > abs(accumDelta.y) + 4f) {
+                                            isHorizontalDrag = true
+                                            currentOnHorizontalSeekStart()
+                                        } else if (abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
+                                            isHorizontalDrag = false
+                                        }
+                                    }
+                                    if (isHorizontalDrag == true) {
+                                        val deltaMs = (delta.x * 160f).toLong()
+                                        currentOnHorizontalSeekDelta(deltaMs)
+                                    } else if (isHorizontalDrag == false) {
+                                        dragAccumY += -delta.y
+                                        val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
+                                        if (abs(dragAccumY) >= stepThreshold) {
+                                            val steps = (dragAccumY / stepThreshold).toInt()
+                                            dragAccumY -= steps * stepThreshold
+                                            if (firstDown.position.x < size.width / 2f) {
+                                                currentOnBrightnessDrag(steps)
                                             } else {
-                                                zoomDragMode = 1
-                                            }
-                                        }
-                                        if (zoomDragMode == 2) {
-                                            dragAccumY += -delta.y
-                                            val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
-                                            if (abs(dragAccumY) >= stepThreshold) {
-                                                val steps = (dragAccumY / stepThreshold).toInt()
-                                                dragAccumY -= steps * stepThreshold
-                                                if (firstDown.position.x < size.width / 2f) {
-                                                    currentOnBrightnessDrag(steps)
-                                                } else {
-                                                    currentOnVolumeDrag(steps * 2)
-                                                }
-                                            }
-                                        } else {
-                                            val maxX = (size.width * (latestScale - 1f)) * 0.5f
-                                            val maxY = (size.height * (latestScale - 1f)) * 0.5f
-                                            val nextPan = Offset(
-                                                x = (latestPan.x + delta.x).coerceIn(-maxX, maxX),
-                                                y = (latestPan.y + delta.y).coerceIn(-maxY, maxY)
-                                            )
-                                            latestPan = nextPan
-                                            currentOnPanDrag(nextPan)
-                                        }
-                                    } else {
-                                        if (isHorizontalDrag == null) {
-                                            if (abs(accumDelta.x) > abs(accumDelta.y) + 4f) {
-                                                isHorizontalDrag = true
-                                                currentOnHorizontalSeekStart()
-                                            } else if (abs(accumDelta.y) > abs(accumDelta.x) + 4f) {
-                                                isHorizontalDrag = false
-                                            }
-                                        }
-                                        if (isHorizontalDrag == true) {
-                                            val deltaMs = (delta.x * 160f).toLong()
-                                            currentOnHorizontalSeekDelta(deltaMs)
-                                        } else if (isHorizontalDrag == false) {
-                                            dragAccumY += -delta.y
-                                            val stepThreshold = (size.height / 75f).coerceAtLeast(4f)
-                                            if (abs(dragAccumY) >= stepThreshold) {
-                                                val steps = (dragAccumY / stepThreshold).toInt()
-                                                dragAccumY -= steps * stepThreshold
-                                                if (firstDown.position.x < size.width / 2f) {
-                                                    currentOnBrightnessDrag(steps)
-                                                } else {
-                                                    currentOnVolumeDrag(steps * 2)
-                                                }
+                                                currentOnVolumeDrag(steps * 2)
                                             }
                                         }
                                     }
