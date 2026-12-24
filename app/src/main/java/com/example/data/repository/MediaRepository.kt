@@ -3,6 +3,8 @@ package com.example.data.repository
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.media3.common.util.UnstableApi
@@ -97,8 +99,12 @@ class MediaRepository(
             }
             runCatching { AuraDownloadUtil.getDownloadCache(context) }
         }
-        withContext(Dispatchers.Main) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             runCatching { AuraDownloadUtil.getDownloadManager(context) }
+        } else {
+            Handler(Looper.getMainLooper()).post {
+                runCatching { AuraDownloadUtil.getDownloadManager(context) }
+            }
         }
     }
 
