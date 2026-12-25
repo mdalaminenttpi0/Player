@@ -86,6 +86,13 @@ class AuraPlayerEngine(private val app: Aura3DApplication) {
         }
     }
 
+    fun seedInitialDecoders(videoMode: DecoderMode, audioMode: DecoderMode) {
+        if (_exoPlayerFlow.value == null) {
+            currentVideoMode = videoMode
+            currentAudioMode = audioMode
+        }
+    }
+
     fun ensurePlayer(): ExoPlayer {
         startPreferenceObservers()
         val existing = _exoPlayerFlow.value

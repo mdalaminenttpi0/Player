@@ -46,6 +46,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.model.MediaType
 import com.example.media.AuraPlaybackService
 import com.example.ui.PlayerViewModel
 import com.example.ui.components.QuickPlayFloatingButton
@@ -129,6 +130,28 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Storage Access Framework multi-file picker (works in Main Storage root & Download)
+                val openMultipleMediaLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris ->
+                    if (uris.isNotEmpty()) {
+                        uris.forEach { uri ->
+                            runCatching {
+                                contentResolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                        }
+                        playerViewModel.addMultipleLocalMedia(uris)
+                        if (uris.size == 1) {
+                            navController.navigate(RoutePlayer) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
+
                 // Storage Access Framework OpenDocument for MKV/MP4/FLAC/MP3/WAV/etc.
                 val openMediaLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -179,6 +202,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val uiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+                val preferences by playerViewModel.preferencesFlow.collectAsStateWithLifecycle()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
                 val showQuickPlay = uiState.currentMedia != null &&
@@ -219,6 +243,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            val allFilesMimeFilter = arrayOf("*/*")
                             LibraryScreen(
                                 viewModel = playerViewModel,
                                 onOpenPlayer = {
@@ -227,13 +252,24 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = {
                                     navController.navigate(RouteSettings) { launchSingleTop = true }
                                 },
-                                onGrantStorageFolder = {
-                                    launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
+                                onGrantStorageFolder = { mediaType ->
+                                    launchStorageFolderPicker(mediaType) { uri ->
+                                        storageFolderLauncher.launch(uri)
+                                    }
+                                },
+                                onPickFilesFromStorage = {
+                                    openMultipleMediaLauncher.launch(allFilesMimeFilter)
+                                },
+                                onPickVisualVideo = {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
                                 }
                             )
                         }
 
                         composable<RouteSettings> {
+                            val allFilesMimeFilter = arrayOf("*/*")
                             SettingsScreen(
                                 viewModel = playerViewModel,
                                 onBack = { navController.popBackStack() },
@@ -249,10 +285,12 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onOpenLocalDocument = {
-                                    openMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                                    openMultipleMediaLauncher.launch(allFilesMimeFilter)
                                 },
                                 onGrantStorageFolder = {
-                                    launchStorageFolderPicker { uri -> storageFolderLauncher.launch(uri) }
+                                    launchStorageFolderPicker(null) { uri ->
+                                        storageFolderLauncher.launch(uri)
+                                    }
                                 }
                             )
                         }
@@ -282,6 +320,11 @@ class MainActivity : ComponentActivity() {
                             QuickPlayFloatingButton(
                                 entry = activeMedia,
                                 isPlaying = uiState.isPlaying,
+                                initialXFraction = preferences.quickPlayXFraction,
+                                initialYFraction = preferences.quickPlayYFraction,
+                                onPositionChanged = { x, y ->
+                                    playerViewModel.saveQuickPlayPosition(x, y)
+                                },
                                 onQuickPlay = {
                                     if (!uiState.isPlaying) {
                                         playerViewModel.togglePlayPause()
@@ -325,8 +368,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchStorageFolderPicker(launch: (Uri?) -> Unit) {
-        val initialUri = initialStorageUri()
+    private fun launchStorageFolderPicker(
+        preferredType: MediaType? = null,
+        launch: (Uri?) -> Unit
+    ) {
+        val initialUri = initialStorageUri(preferredType)
         try {
             launch(initialUri)
         } catch (_: Exception) {
@@ -334,12 +380,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun initialStorageUri(): Uri? {
+    private fun initialStorageUri(preferredType: MediaType? = null): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val docId = when (preferredType) {
+            MediaType.AUDIO -> "primary:Music"
+            else -> "primary:Movies"
+        }
         return runCatching {
             DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
-                "primary:"
+                docId
             )
         }.getOrNull()
     }

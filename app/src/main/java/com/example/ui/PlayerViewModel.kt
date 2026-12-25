@@ -170,6 +170,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var autoSwFallbackMediaKey: String? = null
     private var autoSwFallbackBothKey: String? = null
     private var lastPlaybackErrorWasDecoder: Boolean = false
+    @Volatile
+    private var lastLoadedPrefs: PlayerPreferences? = null
 
     init {
         viewModelScope.launch {
@@ -180,16 +182,82 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
+            var isFirstEmission = true
+            preferencesRepository.preferencesFlow.collect { prefs ->
+                val prev = lastLoadedPrefs
+                lastLoadedPrefs = prefs
+                if (isFirstEmission) {
+                    isFirstEmission = false
+                    val initialCfg = prefs.toVisualEnhancerConfig()
+                    app.visualEnhancerController.updateConfig(initialCfg)
+                    if (!app.spatialAudioEngine.hasUserEdits) {
+                        val currentAudio = app.spatialAudioEngine.state.value
+                        app.spatialAudioEngine.restoreState(
+                            currentAudio.copy(
+                                activePresetId = prefs.activeEqPresetId,
+                                activePresetName = prefs.activeEqPresetName,
+                                eqEnabled = prefs.eqEnabled,
+                                bandsDb = prefs.eqBandsDb,
+                                bassBoost = prefs.bassBoost,
+                                virtualizer3D = prefs.virtualizer3D,
+                                spatialWidth = prefs.spatialWidth,
+                                spatialAzimuthDeg = prefs.spatialAzimuthDeg,
+                                spatialElevationDeg = prefs.spatialElevationDeg,
+                                reverbMode = prefs.reverbMode,
+                                dolbyAtmosEnabled = prefs.dolbyAtmosEnabled,
+                                voiceClarityEnabled = prefs.voiceClarityEnabled,
+                                speakerChannelsEnabled = prefs.speakerChannelsEnabled,
+                                orbit8dEnabled = prefs.orbit8dEnabled,
+                                orbit8dSpeedDegPerSec = prefs.orbit8dSpeedDegPerSec
+                            )
+                        )
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        brightnessPercent = prefs.savedBrightnessPercent,
+                        playbackSpeed = prefs.defaultSpeed,
+                        activeAspectRatio = prefs.defaultRatio,
+                        repeatMode = prefs.repeatMode,
+                        subtitlesEnabled = prefs.subtitlesEnabled,
+                        enhancerConfig = initialCfg,
+                        customContrast = initialCfg.contrast,
+                        customSaturation = initialCfg.saturation,
+                        customBrightnessShift = initialCfg.brightnessShift
+                    )
+                    _playerFlow.value?.let { player ->
+                        player.setPlaybackSpeed(prefs.defaultSpeed)
+                        applyRepeatModeToPlayer(player, prefs.repeatMode)
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !prefs.subtitlesEnabled)
+                            .build()
+                    }
+                } else if (prev != null) {
+                    if (prefs.defaultRatio != prev.defaultRatio) {
+                        _uiState.value = _uiState.value.copy(activeAspectRatio = prefs.defaultRatio)
+                    }
+                    if (prefs.defaultSpeed != prev.defaultSpeed) {
+                        _playerFlow.value?.setPlaybackSpeed(prefs.defaultSpeed)
+                        _uiState.value = _uiState.value.copy(playbackSpeed = prefs.defaultSpeed)
+                    }
+                    if (prefs.repeatMode != prev.repeatMode) {
+                        _playerFlow.value?.let { applyRepeatModeToPlayer(it, prefs.repeatMode) }
+                        _uiState.value = _uiState.value.copy(repeatMode = prefs.repeatMode)
+                    }
+                    if (prefs.subtitlesEnabled != prev.subtitlesEnabled) {
+                        _playerFlow.value?.let { p ->
+                            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !prefs.subtitlesEnabled)
+                                .build()
+                        }
+                        _uiState.value = _uiState.value.copy(subtitlesEnabled = prefs.subtitlesEnabled)
+                    }
+                    if (prefs.savedBrightnessPercent != prev.savedBrightnessPercent) {
+                        _uiState.value = _uiState.value.copy(brightnessPercent = prefs.savedBrightnessPercent)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             mediaRepository.ensureSeeded()
-            val prefs = preferencesRepository.preferencesFlow.first()
-            val initialCfg = prefs.toVisualEnhancerConfig()
-            app.visualEnhancerController.updateConfig(initialCfg)
-            _uiState.value = _uiState.value.copy(
-                enhancerConfig = initialCfg,
-                customContrast = initialCfg.contrast,
-                customSaturation = initialCfg.saturation,
-                customBrightnessShift = initialCfg.brightnessShift
-            )
             val folders = preferencesRepository.storageFolderUrisFlow.first()
             if (folders.isNotEmpty()) {
                 _isScanningStorage.value = true
@@ -352,7 +420,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         autoSwFallbackMediaKey != currentMediaKey
                     ) {
                         autoSwFallbackMediaKey = currentMediaKey
-                        setDecoders(targetVideo, targetAudio, forcePlay = true)
+                        setDecoders(targetVideo, targetAudio, forcePlay = true, persist = false)
                         showToast("Switched to SW Decoder for stream compatibility")
                         return
                     }
@@ -360,7 +428,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         autoSwFallbackBothKey != currentMediaKey
                     ) {
                         autoSwFallbackBothKey = currentMediaKey
-                        setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE, forcePlay = true)
+                        setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE, forcePlay = true, persist = false)
                         showToast("Switched to SW Decoder for stream compatibility")
                         return
                     }
@@ -549,7 +617,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         bindDirectPlayer(activePlayer)
         ensurePlaybackServiceStarted()
 
-        val prefs = preferencesFlow.value
+        val prefs = lastLoadedPrefs ?: preferencesFlow.value
         val sameTypeAndBucket = libraryFlow.value.filter { item ->
             item.mediaType == entry.mediaType &&
                 item.sourceType == entry.sourceType &&
@@ -579,7 +647,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.value = _uiState.value.copy(
                 currentMedia = entry,
                 isAudioOnlyMode = forceAudioMode || entry.mediaType == MediaType.AUDIO,
-                activeAspectRatio = if (prefs.rememberRatio) prefs.defaultRatio else AspectRatioMode.FIT,
+                activeAspectRatio = prefs.defaultRatio,
+                repeatMode = prefs.repeatMode,
+                subtitlesEnabled = prefs.subtitlesEnabled,
                 activeDrawer = PlayerDrawerRoute.NONE,
                 abRepeatStartMs = null,
                 abRepeatEndMs = null
@@ -597,11 +667,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         activePlayer.setMediaItems(mediaItems, startIndex, startPosMs)
         val speed = if (preserveUiControls) {
             _uiState.value.playbackSpeed
-        } else if (prefs.rememberSpeed) {
+        } else {
             prefs.defaultSpeed
-        } else 1.0f
+        }
         activePlayer.setPlaybackSpeed(speed)
         applyRepeatModeToPlayer(activePlayer, _uiState.value.repeatMode)
+        activePlayer.trackSelectionParameters = activePlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !_uiState.value.subtitlesEnabled)
+            .build()
         activePlayer.playWhenReady = true
         activePlayer.prepare()
         activePlayer.play()
@@ -629,7 +702,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (wasDecoderError && (app.playerEngine.activeVideoMode != DecoderMode.SOFTWARE ||
                 app.playerEngine.activeAudioMode != DecoderMode.SOFTWARE)
         ) {
-            setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE, forcePlay = true)
+            setDecoders(DecoderMode.SOFTWARE, DecoderMode.SOFTWARE, forcePlay = true, persist = false)
             return
         }
         player.playWhenReady = true
@@ -747,15 +820,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val clamped = speed.coerceIn(0.25f, 8.0f)
         _playerFlow.value?.setPlaybackSpeed(clamped)
         _uiState.value = _uiState.value.copy(playbackSpeed = clamped)
-        if (preferencesFlow.value.rememberSpeed) {
-            viewModelScope.launch {
+        if ((lastLoadedPrefs ?: preferencesFlow.value).rememberSpeed) {
+            app.appScope.launch {
                 preferencesRepository.update { it.copy(defaultSpeed = clamped) }
             }
         }
     }
 
     fun startLongPressBoost() {
-        val prefs = preferencesFlow.value
+        val prefs = lastLoadedPrefs ?: preferencesFlow.value
         if (!prefs.longPressSpeedUp || _uiState.value.isLongPressBoosting) return
         preBoostSpeed = _uiState.value.playbackSpeed
         _playerFlow.value?.setPlaybackSpeed(prefs.longPressSpeedMultiplier)
@@ -805,8 +878,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAspectRatio(mode: AspectRatioMode) {
         _uiState.value = _uiState.value.copy(activeAspectRatio = mode)
-        if (preferencesFlow.value.rememberRatio) {
-            viewModelScope.launch {
+        if ((lastLoadedPrefs ?: preferencesFlow.value).rememberRatio) {
+            app.appScope.launch {
                 preferencesRepository.update { it.copy(defaultRatio = mode) }
             }
         }
@@ -821,6 +894,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setRepeatMode(option: RepeatModeOption) {
         _uiState.value = _uiState.value.copy(repeatMode = option)
         _playerFlow.value?.let { applyRepeatModeToPlayer(it, option) }
+        app.appScope.launch {
+            preferencesRepository.update { it.copy(repeatMode = option) }
+        }
     }
 
     private fun applyRepeatModeToPlayer(player: Player, option: RepeatModeOption) {
@@ -849,7 +925,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setBrightnessPercent(percent: Int) {
-        _uiState.value = _uiState.value.copy(brightnessPercent = percent.coerceIn(1, 100))
+        val clamped = percent.coerceIn(1, 100)
+        val changed = _uiState.value.brightnessPercent != clamped
+        _uiState.value = _uiState.value.copy(brightnessPercent = clamped)
+        if (changed) {
+            app.appScope.launch {
+                preferencesRepository.update { it.copy(savedBrightnessPercent = clamped) }
+            }
+        }
     }
 
     fun setVolumeBoostPercent(percent: Int) {
@@ -867,11 +950,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setDecoders(videoMode: DecoderMode, audioMode: DecoderMode, forcePlay: Boolean = false) {
+    fun setDecoders(
+        videoMode: DecoderMode,
+        audioMode: DecoderMode,
+        forcePlay: Boolean = false,
+        persist: Boolean = true
+    ) {
         _uiState.value = _uiState.value.copy(playbackErrorMessage = null)
-        viewModelScope.launch {
-            preferencesRepository.update {
-                it.copy(decoderMode = videoMode, audioDecoderMode = audioMode)
+        if (persist) {
+            app.appScope.launch {
+                preferencesRepository.update {
+                    it.copy(decoderMode = videoMode, audioDecoderMode = audioMode)
+                }
             }
         }
         app.playerEngine.rebuildDecoders(videoMode, audioMode, forcePlay = forcePlay)
@@ -898,8 +988,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             audioTrackInfo = option.subLabel
         )
 
-        if (!option.isSupported && preferencesFlow.value.audioDecoderMode != DecoderMode.SOFTWARE) {
-            setDecoders(preferencesFlow.value.decoderMode, DecoderMode.SOFTWARE)
+        val activePrefs = lastLoadedPrefs ?: preferencesFlow.value
+        if (!option.isSupported && activePrefs.audioDecoderMode != DecoderMode.SOFTWARE) {
+            setDecoders(activePrefs.decoderMode, DecoderMode.SOFTWARE)
             showToast("Audio: ${option.label} (SW Decoder activated)")
         } else {
             showToast("Audio: ${option.label}")
@@ -907,30 +998,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectSubtitleTrack(option: TrackOptionUi?) {
-        val player = _playerFlow.value ?: return
+        val player = _playerFlow.value
         if (option == null) {
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
+            player?.let { p ->
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+            }
             _uiState.value = _uiState.value.copy(subtitlesEnabled = false)
+            app.appScope.launch {
+                preferencesRepository.update { it.copy(subtitlesEnabled = false) }
+            }
         } else {
-            val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex)))
-                .build()
+            val group = player?.currentTracks?.groups?.getOrNull(option.groupIndex)
+            if (group != null) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex)))
+                    .build()
+            }
             _uiState.value = _uiState.value.copy(subtitlesEnabled = true)
+            app.appScope.launch {
+                preferencesRepository.update { it.copy(subtitlesEnabled = true) }
+            }
         }
     }
 
     fun setSubtitlesEnabled(enabled: Boolean) {
-        val player = _playerFlow.value ?: return
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
-            .build()
+        _playerFlow.value?.let { player ->
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+                .build()
+        }
         _uiState.value = _uiState.value.copy(subtitlesEnabled = enabled)
+        app.appScope.launch {
+            preferencesRepository.update { it.copy(subtitlesEnabled = enabled) }
+        }
     }
 
     fun attachExternalSubtitle(uri: Uri) {
@@ -982,7 +1087,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setVisualEnhancerPreset(preset: VisualEnhancerPreset) {
+    fun setVisualEnhancerPreset(preset: VisualEnhancerPreset, forcePersist: Boolean = false) {
         val config = VisualEnhancerConfig(
             preset = preset,
             aiUpscale = preset.aiUpscale,
@@ -996,7 +1101,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             warmth = preset.warmth,
             tintCyan = preset.tintCyan
         )
-        applyVisualEnhancerConfig(config, persist = preferencesFlow.value.visualEnhancerApplyToAll)
+        applyVisualEnhancerConfig(
+            config,
+            persist = forcePersist || (lastLoadedPrefs ?: preferencesFlow.value).visualEnhancerApplyToAll
+        )
         showToast("Enhancer: ${preset.label}")
     }
 
@@ -1008,7 +1116,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 saturation = saturation.coerceIn(0f, 1.8f),
                 brightnessShift = brightnessShift.coerceIn(-40f, 40f)
             ),
-            persist = preferencesFlow.value.visualEnhancerApplyToAll
+            persist = (lastLoadedPrefs ?: preferencesFlow.value).visualEnhancerApplyToAll
         )
     }
 
@@ -1034,7 +1142,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 saturation = saturation.coerceIn(0f, 1.8f),
                 brightnessShift = brightnessShift.coerceIn(-40f, 40f)
             ),
-            persist = preferencesFlow.value.visualEnhancerApplyToAll
+            persist = (lastLoadedPrefs ?: preferencesFlow.value).visualEnhancerApplyToAll
         )
     }
 
@@ -1052,7 +1160,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
         app.playerEngine.syncVisualEffects(config)
         if (persist) {
-            viewModelScope.launch {
+            app.appScope.launch {
                 preferencesRepository.update {
                     it.copy(
                         activeVisualPreset = config.preset,
@@ -1071,25 +1179,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setVisualizerTheme(theme: VisualizerTheme) {
-        viewModelScope.launch {
+        app.appScope.launch {
             preferencesRepository.update { it.copy(activeVisualizerTheme = theme) }
         }
     }
 
     fun updatePreferences(transform: (PlayerPreferences) -> PlayerPreferences) {
-        viewModelScope.launch { preferencesRepository.update(transform) }
+        app.appScope.launch { preferencesRepository.update(transform) }
+    }
+
+    fun saveQuickPlayPosition(xFraction: Float, yFraction: Float) {
+        val clampedX = xFraction.coerceIn(0f, 1f)
+        val clampedY = yFraction.coerceIn(0f, 1f)
+        app.appScope.launch {
+            preferencesRepository.update {
+                it.copy(quickPlayXFraction = clampedX, quickPlayYFraction = clampedY)
+            }
+        }
     }
 
     fun applyEqPreset(preset: EqPreset) {
         spatialAudioEngine.applyPreset(preset)
-        viewModelScope.launch {
-            preferencesRepository.update {
-                it.copy(
-                    activeEqPresetId = preset.id,
-                    dolbyAtmosEnabled = preset.dolbyAtmosEnabled
-                )
-            }
-        }
     }
 
     fun saveCurrentAsCustomEqPreset(name: String) {
@@ -1109,21 +1219,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             dolbyAtmosEnabled = st.dolbyAtmosEnabled,
             isBuiltIn = false
         )
-        viewModelScope.launch {
+        spatialAudioEngine.applyPreset(preset)
+        app.appScope.launch {
             mediaRepository.saveCustomEqPreset(preset)
-            spatialAudioEngine.applyPreset(preset)
-            showToast("Saved '${preset.name}' preset")
         }
+        showToast("Saved '${preset.name}' preset")
     }
 
     fun deleteCustomEqPreset(id: String) {
-        viewModelScope.launch { mediaRepository.deleteCustomEqPreset(id) }
+        app.appScope.launch { mediaRepository.deleteCustomEqPreset(id) }
     }
 
     fun addLocalMedia(uri: Uri, forcedType: MediaType? = null, autoPlay: Boolean = true) {
         viewModelScope.launch {
             if (autoPlay) _uiState.value = _uiState.value.copy(isBuffering = true)
-            val entry = mediaRepository.addLocalUri(uri, forcedType)
+            val entry = withContext(app.appScope.coroutineContext) {
+                mediaRepository.addLocalUri(uri, forcedType)
+            }
             if (autoPlay) playMedia(entry)
         }
     }
@@ -1132,32 +1244,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (uris.isEmpty()) return
         viewModelScope.launch {
             if (uris.size == 1) _uiState.value = _uiState.value.copy(isBuffering = true)
-            var lastEntry: MediaEntry? = null
-            uris.forEach { uri ->
-                lastEntry = mediaRepository.addLocalUri(uri, null)
+            val added = withContext(app.appScope.coroutineContext) {
+                uris.mapNotNull { uri -> mediaRepository.addLocalUriIfMedia(uri, null) }
             }
-            showToast("Added ${uris.size} media file(s) from device")
-            lastEntry?.let { entry ->
-                if (uris.size == 1) {
-                    playMedia(entry)
-                }
+            if (added.isEmpty()) {
+                _uiState.value = _uiState.value.copy(isBuffering = false)
+                showToast("No supported video or audio files selected")
+                return@launch
+            }
+            showToast("Added ${added.size} media file(s) from device")
+            if (added.size == 1) {
+                playMedia(added.first())
             }
         }
     }
 
     fun grantStorageFolder(treeUri: Uri) {
-        viewModelScope.launch {
+        app.appScope.launch {
             _isScanningStorage.value = true
             preferencesRepository.addStorageFolderUri(treeUri.toString())
-            val count = runCatching { mediaRepository.scanSingleTree(treeUri) }.getOrDefault(0)
+            val scanResult = runCatching { mediaRepository.scanSingleTree(treeUri) }
+            val count = scanResult.getOrDefault(0)
             _isScanningStorage.value = false
-            if (count > 0) {
-                triggerBackgroundMetadataEnrichment()
+            withContext(Dispatchers.Main) {
+                if (count > 0) {
+                    triggerBackgroundMetadataEnrichment()
+                }
+                showToast(
+                    if (count > 0) "Synced $count video & audio files from folder"
+                    else "Folder linked (use Pick Files for Downloads/root)"
+                )
             }
-            showToast(
-                if (count > 0) "Synced $count video & audio files from storage"
-                else "Folder linked (no media files found here)"
-            )
+        }
+    }
+
+    fun removeStorageFolder(treeUriString: String) {
+        app.appScope.launch {
+            preferencesRepository.removeStorageFolderUri(treeUriString)
         }
     }
 

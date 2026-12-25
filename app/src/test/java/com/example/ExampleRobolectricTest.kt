@@ -40,6 +40,8 @@ import com.example.audio.Spatial8DAudioProcessor
 import com.example.audio.SpatialAudioEngine
 import com.example.audio.SpectrumAnalyzerProcessor
 import com.example.data.local.AuraDatabase
+import com.example.data.local.PreferencesRepository
+import com.example.data.model.AspectRatioMode
 import com.example.data.model.DecoderMode
 import com.example.data.model.EqPresetsCatalog
 import com.example.data.model.MediaSourceType
@@ -365,7 +367,14 @@ class ExampleRobolectricTest {
             composeRule.onNodeWithTag("library_page_video").assertExists()
             composeRule.onNodeWithTag("library_page_audio").assertExists()
             composeRule.onNodeWithTag("folders_grid").assertExists()
-            composeRule.onNodeWithTag("folder_card_action_grant_storage").assertExists()
+            composeRule.onNodeWithTag("folder_card_action_grant_storage").assertExists().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("storage_access_dialog").assertExists()
+            composeRule.onNodeWithTag("storage_dialog_pick_folder_button").assertExists()
+            composeRule.onNodeWithTag("storage_dialog_pick_files_button").assertExists()
+            composeRule.onNodeWithTag("storage_dialog_photo_picker_button").assertExists()
+            composeRule.onNodeWithTag("storage_dialog_close_button").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("library_search_input").assertDoesNotExist()
 
             // Verify Room seeded library folder appears
@@ -767,6 +776,35 @@ class ExampleRobolectricTest {
                 migratedEntry!!.uri.contains("gtv-videos-bucket/sample", ignoreCase = true)
             )
             assertTrue("Favorite flag must be preserved during sample stream migration", migratedEntry.isFavorite)
+
+            // Verify Main Storage & Download URI parent folder resolution
+            val downloadDocUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:Download/sample.mkv"
+            )
+            val rootDocUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:root_clip.mkv"
+            )
+            val downloadsProviderUri = DocumentsContract.buildDocumentUri(
+                "com.android.providers.downloads.documents",
+                "msf:1042"
+            )
+            assertEquals("Download", repo.resolveFolderName(downloadDocUri))
+            assertEquals("Main Storage", repo.resolveFolderName(rootDocUri))
+            assertEquals("Download", repo.resolveFolderName(downloadsProviderUri))
+
+            // Verify addLocalUriIfMedia accepts MKV from Main Storage root and skips non-media files
+            val addedRootMkv = repo.addLocalUriIfMedia(rootDocUri, null)
+            assertNotNull("MKV in Main Storage root must be imported", addedRootMkv)
+            assertEquals(MediaType.VIDEO, addedRootMkv!!.mediaType)
+            assertEquals("Main Storage", addedRootMkv.artistOrChannel)
+
+            val nonMediaUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:notes.txt"
+            )
+            assertEquals(null, repo.addLocalUriIfMedia(nonMediaUri, null))
         } finally {
             db.close()
         }

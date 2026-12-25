@@ -52,7 +52,8 @@ data class SpatialAudioState(
 
 class SpatialAudioEngine(
     private val context: Context,
-    private val spatial8dProcessor: Spatial8DAudioProcessor? = null
+    private val spatial8dProcessor: Spatial8DAudioProcessor? = null,
+    private val onStateChangedPersist: ((SpatialAudioState) -> Unit)? = null
 ) {
 
     companion object {
@@ -69,6 +70,10 @@ class SpatialAudioEngine(
     val liveAzimuthFlow: StateFlow<Float>?
         get() = spatial8dProcessor?.liveAzimuthFlow
 
+    @Volatile
+    var hasUserEdits: Boolean = false
+        private set
+
     private var currentSessionId: Int = 0
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var legacyEqualizer: Equalizer? = null
@@ -81,6 +86,11 @@ class SpatialAudioEngine(
     init {
         refreshHardwareSpatializerStatus()
         syncProcessorConfig(_state.value)
+    }
+
+    fun restoreState(restored: SpatialAudioState) {
+        _state.value = restored.copy(hardwareStatus = _state.value.hardwareStatus)
+        applyCurrentParameters(persist = false)
     }
 
     fun refreshHardwareSpatializerStatus() {
@@ -119,7 +129,7 @@ class SpatialAudioEngine(
         if (audioSessionId == 0 || audioSessionId == currentSessionId) return
         releaseEffects()
         currentSessionId = audioSessionId
-        applyCurrentParameters()
+        applyCurrentParameters(persist = false)
         refreshHardwareSpatializerStatus()
     }
 
@@ -348,8 +358,12 @@ class SpatialAudioEngine(
         )
     }
 
-    private fun applyCurrentParameters() {
+    private fun applyCurrentParameters(persist: Boolean = true) {
         val current = _state.value
+        if (persist) {
+            hasUserEdits = true
+            onStateChangedPersist?.invoke(current)
+        }
         syncProcessorConfig(current)
         val speakers = current.speakerChannelsEnabled
         val leftActiveCount = listOf(0, 5, 6).count { speakers.getOrElse(it) { true } }

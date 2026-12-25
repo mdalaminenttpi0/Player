@@ -91,6 +91,7 @@ import com.example.data.model.VisualEnhancerPreset
 import com.example.data.model.VisualizerTheme
 import kotlin.math.roundToInt
 import com.example.ui.PlayerViewModel
+import com.example.ui.components.StorageAccessDialog
 import com.example.ui.theme.AtmosGold
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldContainer
@@ -123,6 +124,7 @@ fun SettingsScreen(
     val library by viewModel.libraryFlow.collectAsStateWithLifecycle()
 
     var showAddStreamDialog by remember { mutableStateOf(false) }
+    var showStorageAccessDialog by remember { mutableStateOf(false) }
 
     val deviceVideoCount = remember(library) {
         library.count { it.sourceType == MediaSourceType.LOCAL && it.mediaType == MediaType.VIDEO }
@@ -323,11 +325,26 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary
                                 )
+                                val linkedFolderSummary = remember(grantedFolders) {
+                                    grantedFolders.mapNotNull { raw ->
+                                        android.net.Uri.decode(raw)
+                                            .substringAfterLast(':')
+                                            .substringAfterLast('/')
+                                            .trim()
+                                            .takeIf { it.isNotEmpty() }
+                                    }.distinct().joinToString(", ")
+                                }
                                 Text(
-                                    text = if (grantedFolders.isEmpty()) "Grant folder permission to list phone videos & audio"
-                                    else "$deviceVideoCount videos • $deviceAudioCount audio files",
+                                    text = if (grantedFolders.isEmpty()) {
+                                        "Link Movies/Music folders or pick files from Main Storage & Download"
+                                    } else {
+                                        val prefix = if (linkedFolderSummary.isNotEmpty()) "$linkedFolderSummary • " else ""
+                                        "$prefix$deviceVideoCount videos • $deviceAudioCount audio files"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (grantedFolders.isNotEmpty()) {
@@ -350,7 +367,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = onGrantStorageFolder,
+                            onClick = { showStorageAccessDialog = true },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldPrimary,
                                 contentColor = ObsidianBlack
@@ -503,7 +520,7 @@ fun SettingsScreen(
                             val selected = preferences.activeVisualPreset == preset
                             FilterChip(
                                 selected = selected,
-                                onClick = { viewModel.setVisualEnhancerPreset(preset) },
+                                onClick = { viewModel.setVisualEnhancerPreset(preset, forcePersist = true) },
                                 label = { Text(preset.label) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = SpatialCyan,
@@ -771,6 +788,15 @@ fun SettingsScreen(
                 showAddStreamDialog = false
                 onOpenPlayer()
             }
+        )
+    }
+
+    if (showStorageAccessDialog) {
+        StorageAccessDialog(
+            onDismiss = { showStorageAccessDialog = false },
+            onPickFolder = onGrantStorageFolder,
+            onPickFilesFromStorage = onOpenLocalDocument,
+            onPickGalleryVideos = onPickVisualVideo
         )
     }
 }

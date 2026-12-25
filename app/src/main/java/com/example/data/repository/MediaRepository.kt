@@ -278,15 +278,41 @@ class MediaRepository(
     }
 
     suspend fun addLocalUri(uri: Uri, forcedMediaType: MediaType? = null): MediaEntry =
+        addLocalUriIfMedia(uri, forcedMediaType) ?: withContext(Dispatchers.IO) {
+            val displayName = resolveDisplayName(uri)
+            val fallback = MediaEntry(
+                id = "local_${UUID.randomUUID()}",
+                title = displayName,
+                uri = uri.toString(),
+                mediaType = forcedMediaType ?: MediaType.AUDIO,
+                sourceType = MediaSourceType.LOCAL,
+                mimeType = context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() && !it.endsWith("/*") },
+                durationMs = 0L,
+                resolutionLabel = if (forcedMediaType == MediaType.VIDEO) "Local Video" else "Hi-Res Audio",
+                audioCodecLabel = if (forcedMediaType == MediaType.VIDEO) "Spatial Multi-Track" else "Lossless / Stereo",
+                isDolbyAtmos = true,
+                is4K = false,
+                artistOrChannel = resolveFolderName(uri),
+                queueOrder = -1,
+                addedAt = System.currentTimeMillis()
+            )
+            mediaDao.upsertMedia(MediaEntity.fromDomain(fallback))
+            fallback
+        }
+
+    suspend fun addLocalUriIfMedia(uri: Uri, forcedMediaType: MediaType? = null): MediaEntry? =
         withContext(Dispatchers.IO) {
             mediaDao.findByUri(uri.toString())?.let { return@withContext it.toDomain() }
 
             val displayName = resolveDisplayName(uri)
+            val ext = displayName.substringAfterLast('.', "").lowercase()
+            val folderName = resolveFolderName(uri)
             val mime = context.contentResolver.getType(uri)
             var durationMs = 0L
             var width = 0
             var height = 0
             var hasVideo = forcedMediaType == MediaType.VIDEO
+            var hasAudioTrack = forcedMediaType == MediaType.AUDIO
 
             val retriever = MediaMetadataRetriever()
             try {
@@ -298,16 +324,34 @@ class MediaRepository(
                 height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                     ?.toIntOrNull() ?: 0
                 val videoFlag = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+                val audioFlag = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                hasAudioTrack = audioFlag == "yes"
                 if (forcedMediaType == null) {
                     hasVideo = videoFlag == "yes" || (width > 0 && height > 0) ||
-                        (mime?.startsWith("video/") == true)
+                        (mime?.startsWith("video/") == true) ||
+                        (ext in VIDEO_EXTENSIONS && ext !in AUDIO_EXTENSIONS) ||
+                        (mime?.contains("matroska", ignoreCase = true) == true)
                 }
             } catch (_: Exception) {
                 if (forcedMediaType == null) {
-                    hasVideo = mime?.startsWith("video/") == true
+                    hasVideo = mime?.startsWith("video/") == true ||
+                        (ext in VIDEO_EXTENSIONS && ext !in AUDIO_EXTENSIONS) ||
+                        (mime?.contains("matroska", ignoreCase = true) == true)
                 }
             } finally {
                 try { retriever.release() } catch (_: Exception) {}
+            }
+
+            val isSupportedMedia = forcedMediaType != null ||
+                hasVideo ||
+                hasAudioTrack ||
+                mime?.startsWith("audio/") == true ||
+                mime?.equals("application/ogg", ignoreCase = true) == true ||
+                ext in VIDEO_EXTENSIONS ||
+                ext in AUDIO_EXTENSIONS
+
+            if (!isSupportedMedia) {
+                return@withContext null
             }
 
             val is4K = maxOf(width, height) >= 2160
@@ -333,7 +377,7 @@ class MediaRepository(
                 audioCodecLabel = if (hasVideo) "Spatial Multi-Track" else "Lossless / Stereo",
                 isDolbyAtmos = true,
                 is4K = is4K,
-                artistOrChannel = "Device Storage",
+                artistOrChannel = folderName,
                 queueOrder = -1,
                 addedAt = System.currentTimeMillis()
             )
@@ -440,5 +484,23 @@ class MediaRepository(
             }
         } catch (_: Exception) {}
         return uri.lastPathSegment?.substringAfterLast('/') ?: "Local Media"
+    }
+
+    internal fun resolveFolderName(uri: Uri): String {
+        val authority = uri.authority.orEmpty()
+        if (authority == "com.android.providers.downloads.documents") {
+            return "Download"
+        }
+        val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+        if (!docId.isNullOrBlank() && docId.contains(':')) {
+            val volume = docId.substringBefore(':')
+            val afterVolume = docId.substringAfter(':')
+            if (volume == "primary" || volume.matches(Regex("^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$"))) {
+                val parentPath = afterVolume.substringBeforeLast('/', missingDelimiterValue = "")
+                val folder = parentPath.substringAfterLast('/').trim()
+                return if (folder.isNotEmpty()) folder else "Main Storage"
+            }
+        }
+        return "Device Storage"
     }
 }

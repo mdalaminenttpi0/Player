@@ -76,6 +76,7 @@ import com.example.data.model.MediaEntry
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MediaType
 import com.example.ui.PlayerViewModel
+import com.example.ui.components.StorageAccessDialog
 import com.example.ui.formatTime
 import com.example.ui.theme.AtmosGold
 import com.example.ui.theme.EmeraldBright
@@ -176,7 +177,9 @@ fun LibraryScreen(
     viewModel: PlayerViewModel,
     onOpenPlayer: () -> Unit,
     onOpenSettings: () -> Unit,
-    onGrantStorageFolder: () -> Unit,
+    onGrantStorageFolder: (MediaType) -> Unit,
+    onPickFilesFromStorage: () -> Unit,
+    onPickVisualVideo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val library by viewModel.libraryFlow.collectAsStateWithLifecycle()
@@ -188,6 +191,7 @@ fun LibraryScreen(
     val coroutineScope = rememberCoroutineScope()
     var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var lastPage by rememberSaveable { mutableStateOf(pagerState.currentPage) }
+    var showStorageAccessDialog by remember { mutableStateOf(false) }
 
     val videoBuckets = remember(library, grantedFolders) {
         buildBucketsForType(library, grantedFolders, MediaType.VIDEO)
@@ -356,7 +360,7 @@ fun LibraryScreen(
                                     },
                                     onClick = {
                                         if (folder.isPermissionAction) {
-                                            onGrantStorageFolder()
+                                            showStorageAccessDialog = true
                                         } else {
                                             selectedFolderId = folder.id
                                         }
@@ -413,6 +417,15 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showStorageAccessDialog) {
+        StorageAccessDialog(
+            onDismiss = { showStorageAccessDialog = false },
+            onPickFolder = { onGrantStorageFolder(currentPageType) },
+            onPickFilesFromStorage = onPickFilesFromStorage,
+            onPickGalleryVideos = onPickVisualVideo
+        )
     }
 }
 
@@ -514,11 +527,11 @@ private fun FolderCard(
     val count = folder.entries.size
     val subtitle = when {
         folder.id == "action_grant_storage" -> if (folder.pageType == MediaType.VIDEO) {
-            "Grant permission to show all device video folders"
+            "Link Movies/DCIM folders or pick files from Root & Download"
         } else {
-            "Grant permission to show all device audio folders"
+            "Link Music/custom folders or pick files from Root & Download"
         }
-        folder.id == "action_add_folder" -> "Add another storage folder"
+        folder.id == "action_add_folder" -> "Link another subfolder or pick files from Root & Download"
         folder.pageType == MediaType.VIDEO -> if (count == 1) "1 video" else "$count videos"
         else -> if (count == 1) "1 audio" else "$count audio tracks"
     }

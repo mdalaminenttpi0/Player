@@ -36,4 +36,13 @@
     <string name="empty_video_page">No video folders found yet</string>
     <string name="empty_audio_page">No audio folders found yet</string>
     <string name="cd_quick_play">Quick Play: %1$s</string>
+    <string name="storage_dialog_title">Add Device Media &amp; Folders</string>
+    <string name="storage_dialog_description">Android OS blocks whole-folder permission on the Internal Storage Root and Download folders. To add files from Root or Download, use Pick Files below — or link subfolders like Movies, Music, or DCIM.</string>
+    <string name="storage_option_link_folder_title">Link Subfolder (Movies / Music / DCIM)</string>
+    <string name="storage_option_link_folder_subtitle">Do not select Internal Storage Root; pick Movies, Music, DCIM, or a custom folder</string>
+    <string name="storage_option_pick_files_title">Pick Files (Root Folder &amp; Download)</string>
+    <string name="storage_option_pick_files_subtitle">Works inside Internal Storage Root &amp; Download for MKV, MP4, MP3, FLAC</string>
+    <string name="storage_option_gallery_title">Gallery Video Picker</string>
+    <string name="storage_option_gallery_subtitle">Import gallery videos directly with zero folder permission needed</string>
+    <string name="action_close">Close</string>
 </resources>

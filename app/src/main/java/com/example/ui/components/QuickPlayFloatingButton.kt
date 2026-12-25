@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,9 @@ import kotlin.math.roundToInt
 fun QuickPlayFloatingButton(
     entry: MediaEntry,
     isPlaying: Boolean,
+    initialXFraction: Float = 1f,
+    initialYFraction: Float = 1f,
+    onPositionChanged: (Float, Float) -> Unit = { _, _ -> },
     onQuickPlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -75,11 +79,18 @@ fun QuickPlayFloatingButton(
     val accent = if (isVideo) EmeraldPrimary else SpatialCyan
     val brightAccent = if (isVideo) EmeraldBright else Color(0xFF70F3FF)
 
-    // Saved normalized coordinates (0f..1f within safe viewport) so dragged position
-    // survives navigation & configuration/orientation changes cleanly.
-    var xFraction by rememberSaveable { mutableFloatStateOf(1f) }
-    var yFraction by rememberSaveable { mutableFloatStateOf(1f) }
+    // Normalized coordinates (0f..1f within safe viewport) persisted in DataStore
+    // so dragged position survives navigation, configuration changes, and app restarts.
+    var xFraction by rememberSaveable { mutableFloatStateOf(initialXFraction.coerceIn(0f, 1f)) }
+    var yFraction by rememberSaveable { mutableFloatStateOf(initialYFraction.coerceIn(0f, 1f)) }
     var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialXFraction, initialYFraction) {
+        if (!isDragging) {
+            xFraction = initialXFraction.coerceIn(0f, 1f)
+            yFraction = initialYFraction.coerceIn(0f, 1f)
+        }
+    }
 
     val dragScale by animateFloatAsState(
         targetValue = if (isDragging) 1.1f else 1f,
@@ -151,8 +162,14 @@ fun QuickPlayFloatingButton(
                 .pointerInput(availableW, availableH) {
                     detectDragGestures(
                         onDragStart = { isDragging = true },
-                        onDragEnd = { isDragging = false },
-                        onDragCancel = { isDragging = false },
+                        onDragEnd = {
+                            isDragging = false
+                            onPositionChanged(xFraction, yFraction)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            onPositionChanged(xFraction, yFraction)
+                        },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             if (availableW > 0f) {
